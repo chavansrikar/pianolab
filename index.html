@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="PianoLab — a free, beginner-friendly virtual piano you play with your computer keyboard. Learn songs, practice notes and scales, and customize everything." />
+  <title>PianoLab — Learn &amp; Play Piano</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-theme="midnight">
+  <div class="app">
+    <!-- ============ TOP BAR ============ -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon">🎹</span>
+        <div class="brand-text">
+          <strong>PianoLab</strong>
+          <small>learn by playing</small>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="status-chip" id="chip-octave">Octave: 0</span>
+        <button class="btn ghost" id="btn-help" title="Keyboard shortcuts">⌨ Shortcuts</button>
+        <button class="btn ghost" id="btn-settings" title="Customize everything">⚙ Settings</button>
+      </div>
+    </header>
+
+    <main class="main">
+      <!-- ============ MODE TABS ============ -->
+      <nav class="mode-tabs" role="tablist">
+        <button class="mode-tab active" data-mode="free" role="tab">🎼 Free Play</button>
+        <button class="mode-tab" data-mode="learn" role="tab">📚 Learn</button>
+      </nav>
+
+      <!-- ============ FREE PLAY PANEL ============ -->
+      <section id="panel-free" class="panel">
+        <div class="control-row">
+          <div class="control-group">
+            <label>Instrument</label>
+            <select id="instrument">
+              <option value="piano">Acoustic Piano</option>
+              <option value="epiano">Electric Piano</option>
+              <option value="synth">Warm Synth</option>
+              <option value="organ">Organ</option>
+              <option value="bell">Music Box</option>
+              <option value="guitar">Plucked Strings</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label>Octave shift</label>
+            <div class="stepper">
+              <button class="btn small" id="oct-down" aria-label="Octave down">−</button>
+              <span id="octave-value">0</span>
+              <button class="btn small" id="oct-up" aria-label="Octave up">+</button>
+            </div>
+          </div>
+          <div class="control-group">
+            <label>Sustain</label>
+            <button class="btn toggle" id="sustain-btn" title="Hold Space to sustain">Off <kbd>Space</kbd></button>
+          </div>
+          <div class="control-group grow">
+            <label>Recorder</label>
+            <div class="button-row">
+              <button class="btn" id="rec-btn">● Record</button>
+              <button class="btn" id="rec-stop" disabled>■ Stop</button>
+              <button class="btn" id="rec-play" disabled>▶ Play back</button>
+              <span class="hint" id="rec-status">0 notes</span>
+            </div>
+          </div>
+          <div class="control-group">
+            <label>Metronome</label>
+            <div class="button-row">
+              <button class="btn toggle" id="metro-btn">Off</button>
+              <input type="number" id="metro-bpm" value="90" min="40" max="220" title="Beats per minute" />
+            </div>
+          </div>
+        </div>
+        <p class="tip">Play with <kbd>A</kbd><kbd>W</kbd><kbd>S</kbd><kbd>E</kbd><kbd>D</kbd>… or click the keys. Press <kbd>Space</kbd> to sustain.</p>
+      </section>
+
+      <!-- ============ LEARN PANEL ============ -->
+      <section id="panel-learn" class="panel hidden">
+        <div class="learn-tabs" role="tablist">
+          <button class="learn-tab active" data-learn="songs" role="tab">🎵 Songs</button>
+          <button class="learn-tab" data-learn="notes" role="tab">🎯 Note Practice</button>
+          <button class="learn-tab" data-learn="scales" role="tab">📈 Scales</button>
+        </div>
+
+        <!-- SONGS -->
+        <div id="learn-songs" class="learn-view">
+          <div class="learn-controls">
+            <div class="control-group">
+              <label>Choose a song</label>
+              <select id="song-select">
+                <option value="twinkle">Twinkle, Twinkle, Little Star</option>
+                <option value="mary">Mary Had a Little Lamb</option>
+                <option value="ode">Ode to Joy</option>
+                <option value="jingle">Jingle Bells</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label>Guide speed</label>
+              <input type="range" id="song-speed" min="1" max="5" value="3" />
+            </div>
+            <div class="control-group">
+              <label>&nbsp;</label>
+              <div class="button-row">
+                <button class="btn primary" id="song-start">Start learning</button>
+                <button class="btn" id="song-demo">▶ Hear the song</button>
+                <button class="btn ghost" id="song-hint">💡 Hint</button>
+                <button class="btn ghost" id="song-reset">Reset</button>
+              </div>
+            </div>
+          </div>
+          <div class="learn-stage">
+            <div class="target-card">
+              <span class="target-label">Play this note</span>
+              <strong id="song-target">—</strong>
+              <span class="target-sub" id="song-count">Press “Start learning”</span>
+            </div>
+            <div class="progress"><div class="progress-fill" id="song-progress"></div></div>
+            <div class="note-strip" id="song-strip"></div>
+          </div>
+        </div>
+
+        <!-- NOTE PRACTICE -->
+        <div id="learn-notes" class="learn-view hidden">
+          <div class="learn-controls">
+            <div class="control-group">
+              <label>Challenge</label>
+              <select id="practice-mode">
+                <option value="sight">Read the note name</option>
+                <option value="ear">Listen and find it</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label>Range</label>
+              <select id="practice-range">
+                <option value="60,72">C4 – C5 (easy)</option>
+                <option value="60,84" selected>C4 – C6 (medium)</option>
+                <option value="48,84">C3 – C6 (hard)</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label>&nbsp;</label>
+              <div class="button-row">
+                <button class="btn primary" id="practice-new">New note</button>
+                <button class="btn ghost" id="practice-repeat">🔊 Repeat</button>
+                <button class="btn ghost" id="practice-reset">Reset score</button>
+              </div>
+            </div>
+          </div>
+          <div class="learn-stage">
+            <div class="target-card">
+              <span class="target-label" id="practice-label">Find this note</span>
+              <strong id="practice-target">—</strong>
+              <span class="target-sub" id="practice-feedback">Press the matching key on the piano.</span>
+            </div>
+            <div class="score-row">
+              <div class="score-box"><span>Score</span><strong id="practice-score">0</strong></div>
+              <div class="score-box"><span>Streak</span><strong id="practice-streak">0</strong></div>
+              <div class="score-box"><span>Best</span><strong id="practice-best">0</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- SCALES -->
+        <div id="learn-scales" class="learn-view hidden">
+          <div class="learn-controls">
+            <div class="control-group">
+              <label>Root note</label>
+              <select id="scale-root">
+                <option value="0">C</option><option value="1">C♯</option><option value="2">D</option>
+                <option value="3">D♯</option><option value="4">E</option><option value="5">F</option>
+                <option value="6">F♯</option><option value="7">G</option><option value="8">G♯</option>
+                <option value="9">A</option><option value="10">A♯</option><option value="11">B</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label>Scale type</label>
+              <select id="scale-type">
+                <option value="major">Major</option>
+                <option value="minor">Natural minor</option>
+                <option value="pentatonic">Pentatonic</option>
+                <option value="chromatic">Chromatic</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label>&nbsp;</label>
+              <div class="button-row">
+                <button class="btn primary" id="scale-start">Start practice</button>
+                <button class="btn" id="scale-demo">▶ Hear the scale</button>
+              </div>
+            </div>
+          </div>
+          <div class="learn-stage">
+            <div class="target-card">
+              <span class="target-label">Next note in the scale</span>
+              <strong id="scale-target">—</strong>
+              <span class="target-sub" id="scale-count">Choose a scale and press Start</span>
+            </div>
+            <div class="progress"><div class="progress-fill" id="scale-progress"></div></div>
+            <div class="note-strip" id="scale-strip"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ STATUS BAR ============ -->
+      <section class="statusbar">
+        <div class="status-left">
+          <span class="dot" id="status-dot"></span>
+          <span id="status-text">Ready — press a key to play</span>
+        </div>
+        <div class="status-right">
+          <span id="note-readout">Note: —</span>
+          <span id="freq-readout">Hz: —</span>
+        </div>
+      </section>
+
+      <!-- ============ PIANO ============ -->
+      <section class="keyboard-section">
+        <div class="keyboard-scroll">
+          <div class="keyboard" id="keyboard"></div>
+        </div>
+      </section>
+
+      <!-- ============ QUICK BAR ============ -->
+      <section class="quickbar">
+        <div class="quick-item">
+          <label>Volume</label>
+          <input type="range" id="volume" min="0" max="100" value="75" />
+        </div>
+        <div class="quick-item">
+          <label>Reverb</label>
+          <input type="range" id="reverb" min="0" max="100" value="25" />
+        </div>
+        <div class="quick-item">
+          <label>Theme</label>
+          <select id="theme">
+            <option value="midnight">Midnight</option>
+            <option value="light">Daylight</option>
+            <option value="candy">Candy</option>
+            <option value="forest">Forest</option>
+          </select>
+        </div>
+        <label class="check"><input type="checkbox" id="show-names" checked /> Note names</label>
+        <label class="check"><input type="checkbox" id="show-letters" checked /> Key letters</label>
+      </section>
+    </main>
+  </div>
+
+  <!-- ============ SETTINGS DRAWER ============ -->
+  <div class="overlay hidden" id="settings-overlay">
+    <div class="drawer" role="dialog" aria-modal="true" aria-label="Settings">
+      <div class="drawer-head">
+        <h2>⚙ Customize your piano</h2>
+        <button class="icon-btn" id="settings-close" aria-label="Close">✕</button>
+      </div>
+      <div class="drawer-body">
+        <h3>Sound</h3>
+        <div class="setting-row">
+          <label for="set-instrument">Instrument</label>
+          <select id="set-instrument">
+            <option value="piano">Acoustic Piano</option>
+            <option value="epiano">Electric Piano</option>
+            <option value="synth">Warm Synth</option>
+            <option value="organ">Organ</option>
+            <option value="bell">Music Box</option>
+            <option value="guitar">Plucked Strings</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <label for="set-volume">Volume <span class="val" id="set-volume-val">75%</span></label>
+          <input type="range" id="set-volume" min="0" max="100" value="75" />
+        </div>
+        <div class="setting-row">
+          <label for="set-reverb">Reverb <span class="val" id="set-reverb-val">25%</span></label>
+          <input type="range" id="set-reverb" min="0" max="100" value="25" />
+        </div>
+        <div class="setting-row">
+          <label for="set-release">Note tail <span class="val" id="set-release-val">100%</span></label>
+          <input type="range" id="set-release" min="20" max="250" value="100" />
+        </div>
+
+        <h3>Keyboard keys</h3>
+        <p class="small-note">Click a piano key below, then press any letter/number key to assign it. Changes are saved automatically.</p>
+        <div class="remap-status" id="remap-status">Not remapping — click a piano key to begin.</div>
+        <div class="button-row">
+          <button class="btn" id="remap-reset">↺ Restore default layout</button>
+        </div>
+        <div class="keymap-grid" id="keymap-grid"></div>
+
+        <h3>Appearance</h3>
+        <div class="setting-row">
+          <label for="set-theme">Theme</label>
+          <select id="set-theme">
+            <option value="midnight">Midnight</option>
+            <option value="light">Daylight</option>
+            <option value="candy">Candy</option>
+            <option value="forest">Forest</option>
+          </select>
+        </div>
+        <div class="setting-row inline">
+          <label class="check"><input type="checkbox" id="set-names" checked /> Show note names</label>
+          <label class="check"><input type="checkbox" id="set-letters" checked /> Show keyboard letters</label>
+        </div>
+
+        <h3>About</h3>
+        <p class="small-note">PianoLab is 100% free and works offline. All sounds are generated live by your browser — no audio files needed. Your settings stay on this device.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ HELP MODAL ============ -->
+  <div class="overlay hidden" id="help-overlay">
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Shortcuts">
+      <div class="drawer-head">
+        <h2>⌨ Quick guide</h2>
+        <button class="icon-btn" id="help-close" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <h3>Play</h3>
+        <ul>
+          <li>Use <kbd>A</kbd> <kbd>W</kbd> <kbd>S</kbd> <kbd>E</kbd> <kbd>D</kbd> <kbd>F</kbd> <kbd>T</kbd> <kbd>G</kbd> <kbd>Y</kbd> <kbd>H</kbd> <kbd>U</kbd> <kbd>J</kbd> <kbd>K</kbd>… for notes of the scale.</li>
+          <li>Click or drag across the piano keys with your mouse or finger.</li>
+          <li>Hold <kbd>Space</kbd> to sustain notes (like a pedal).</li>
+          <li>Use the <strong>− / +</strong> buttons to reach higher or lower octaves.</li>
+        </ul>
+        <h3>Learn</h3>
+        <ul>
+          <li><strong>Songs:</strong> the next note glows — play the matching key to advance.</li>
+          <li><strong>Note Practice:</strong> find the shown note, or find it by ear.</li>
+          <li><strong>Scales:</strong> play major, minor, pentatonic and chromatic scales step by step.</li>
+        </ul>
+        <h3>Make it yours</h3>
+        <ul>
+          <li>Open <strong>Settings</strong> to remap any key, change instruments and themes.</li>
+          <li>Record yourself, then play it back with <strong>Recorder</strong>.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

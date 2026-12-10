@@ -1,0 +1,1195 @@
+/* ============================================================
+   PianoLab — app logic
+   Everything runs locally in the browser. No external files.
+   ============================================================ */
+(() => {
+  "use strict";
+
+  /* ---------------- constants ---------------- */
+  const MIN_MIDI = 48; // C3
+  const MAX_MIDI = 84; // C6
+  const NOTE_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+  const BLACK_PCS = [1, 3, 6, 8, 10];
+  const STORAGE_KEY = "pianolab.settings.v1";
+
+  // physical key -> semitone offset from C4 (MIDI 60)
+  const DEFAULT_KEYMAP = {
+    a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11,
+    k: 12, o: 13, l: 14, p: 15, ";": 16, "'": 17, "[": 18, "]": 19, "\\": 20,
+  };
+
+  const INSTRUMENTS = {
+    piano: {
+      partials: [[1, 1, "triangle"], [2, 0.30, "sine"], [3, 0.13, "sine"], [4, 0.06, "sine"]],
+      attack: 0.004, decay: 1.1, sustain: 0.18, release: 0.35, peak: 0.24,
+    },
+    epiano: {
+      partials: [[1, 1, "sine"], [2, 0.45, "sine"], [3, 0.10, "sine"]],
+      attack: 0.006, decay: 1.6, sustain: 0.28, release: 0.5, peak: 0.26,
+    },
+    synth: {
+      partials: [[1, 1, "sawtooth"], [2, 0.35, "triangle"], [3, 0.15, "sine"]],
+      attack: 0.02, decay: 0.5, sustain: 0.62, release: 0.35, peak: 0.16,
+    },
+    organ: {
+      partials: [[1, 1, "sine"], [2, 0.5, "sine"], [3, 0.25, "sine"], [4, 0.2, "sine"]],
+      attack: 0.01, decay: 0.15, sustain: 0.85, release: 0.12, peak: 0.20,
+    },
+    bell: {
+      partials: [[1, 1, "sine"], [2.76, 0.5, "sine"], [5.4, 0.25, "sine"], [8.9, 0.12, "sine"]],
+      attack: 0.002, decay: 2.4, sustain: 0.05, release: 0.8, peak: 0.20,
+    },
+    guitar: {
+      partials: [[1, 1, "triangle"], [2, 0.4, "sine"], [3, 0.18, "sine"], [4, 0.08, "sine"]],
+      attack: 0.003, decay: 1.4, sustain: 0.08, release: 0.25, peak: 0.24,
+    },
+  };
+
+  /* ---------------- note helpers ---------------- */
+  const isBlack = (m) => BLACK_PCS.includes(((m % 12) + 12) % 12);
+  const noteName = (m) => NOTE_NAMES[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+  const shortName = (m) => NOTE_NAMES[((m % 12) + 12) % 12];
+  const midiToFreq = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+  function nameToMidi(name) {
+    const match = /^([A-Ga-g])([#b]?)(-?\d+)$/.exec(name.trim());
+    if (!match) return null;
+    const base = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[match[1].toUpperCase()];
+    const alter = match[2] === "#" ? 1 : match[2] === "b" ? -1 : 0;
+    return (parseInt(match[3], 10) + 1) * 12 + base + alter;
+  }
+
+  const songs = {
+    twinkle: [
+      ["C4",1],["C4",1],["G4",1],["G4",1],["A4",1],["A4",1],["G4",2],
+      ["F4",1],["F4",1],["E4",1],["E4",1],["D4",1],["D4",1],["C4",2],
+      ["G4",1],["G4",1],["F4",1],["F4",1],["E4",1],["E4",1],["D4",2],
+      ["G4",1],["G4",1],["F4",1],["F4",1],["E4",1],["E4",1],["D4",2],
+      ["C4",1],["C4",1],["G4",1],["G4",1],["A4",1],["A4",1],["G4",2],
+      ["F4",1],["F4",1],["E4",1],["E4",1],["D4",1],["D4",1],["C4",2],
+    ],
+    mary: [
+      ["E4",1],["D4",1],["C4",1],["D4",1],["E4",1],["E4",1],["E4",2],
+      ["D4",1],["D4",1],["D4",2],["E4",1],["G4",1],["G4",2],
+      ["E4",1],["D4",1],["C4",1],["D4",1],["E4",1],["E4",1],["E4",1],["E4",1],
+      ["D4",1],["D4",1],["E4",1],["D4",1],["C4",2],
+    ],
+    ode: [
+      ["E4",1],["E4",1],["F4",1],["G4",1],["G4",1],["F4",1],["E4",1],["D4",1],
+      ["C4",1],["C4",1],["D4",1],["E4",1],["E4",1.5],["D4",0.5],["D4",2],
+      ["E4",1],["E4",1],["F4",1],["G4",1],["G4",1],["F4",1],["E4",1],["D4",1],
+      ["C4",1],["C4",1],["D4",1],["E4",1],["D4",1.5],["C4",0.5],["C4",2],
+    ],
+    jingle: [
+      ["E4",1],["E4",1],["E4",2],["E4",1],["E4",1],["E4",2],
+      ["E4",1],["G4",1],["C4",1],["D4",1],["E4",4],
+      ["F4",1],["F4",1],["F4",1],["F4",1],["F4",1],["E4",1],["E4",1],["E4",0.5],["E4",0.5],
+      ["E4",1],["D4",1],["D4",1],["E4",1],["D4",2],["G4",2],
+    ],
+  };
+
+  const SCALE_INTERVALS = {
+    major: [0, 2, 4, 5, 7, 9, 11],
+    minor: [0, 2, 3, 5, 7, 8, 10],
+    pentatonic: [0, 2, 4, 7, 9],
+    chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  };
+
+  /* ---------------- state ---------------- */
+  const state = {
+    instrument: "piano",
+    octaveShift: 0,
+    volume: 0.75,
+    reverb: 0.25,
+    releaseMul: 1,
+    theme: "midnight",
+    showNames: true,
+    showLetters: true,
+    sustain: false,
+    keyMap: { ...DEFAULT_KEYMAP },
+    activeSources: new Map(), // source id -> midi
+    mode: "free",
+    playingBack: false,
+    targetMidi: null,
+    remapTarget: null,
+  };
+
+  function loadSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      if (INSTRUMENTS[saved.instrument]) state.instrument = saved.instrument;
+      if (Number.isFinite(saved.octaveShift)) state.octaveShift = Math.max(-3, Math.min(3, saved.octaveShift));
+      if (Number.isFinite(saved.volume)) state.volume = Math.max(0, Math.min(1, saved.volume));
+      if (Number.isFinite(saved.reverb)) state.reverb = Math.max(0, Math.min(1, saved.reverb));
+      if (Number.isFinite(saved.releaseMul)) state.releaseMul = Math.max(0.2, Math.min(2.5, saved.releaseMul));
+      if (["midnight", "light", "candy", "forest"].includes(saved.theme)) state.theme = saved.theme;
+      if (typeof saved.showNames === "boolean") state.showNames = saved.showNames;
+      if (typeof saved.showLetters === "boolean") state.showLetters = saved.showLetters;
+      if (saved.keyMap && typeof saved.keyMap === "object") {
+        const clean = {};
+        for (const [k, v] of Object.entries(saved.keyMap)) {
+          if (Number.isInteger(v) && v >= -36 && v <= 48 && k.length === 1) clean[k] = v;
+        }
+        if (Object.keys(clean).length) state.keyMap = clean;
+      }
+    } catch (_) { /* ignore corrupt settings */ }
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        instrument: state.instrument,
+        octaveShift: state.octaveShift,
+        volume: state.volume,
+        reverb: state.reverb,
+        releaseMul: state.releaseMul,
+        theme: state.theme,
+        showNames: state.showNames,
+        showLetters: state.showLetters,
+        keyMap: state.keyMap,
+      }));
+    } catch (_) { /* storage may be unavailable — app still works */ }
+  }
+
+  function reverseMap() {
+    const result = {};
+    for (const [key, offset] of Object.entries(state.keyMap)) result[offset] = key;
+    return result;
+  }
+
+  /* ============================================================
+     AUDIO ENGINE
+     ============================================================ */
+  class AudioEngine {
+    constructor() {
+      this.ctx = null;
+      this.voices = new Map();
+      this.sustain = false;
+    }
+
+    init() {
+      if (this.ctx) {
+        if (this.ctx.state === "suspended") this.ctx.resume();
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) { showToast("Audio is not supported in this browser"); return; }
+      this.ctx = new AC();
+
+      this.master = this.ctx.createGain();
+      this.master.gain.value = state.volume;
+
+      this.comp = this.ctx.createDynamicsCompressor();
+      this.comp.threshold.value = -14;
+      this.comp.knee.value = 20;
+      this.comp.ratio.value = 4;
+      this.comp.attack.value = 0.003;
+      this.comp.release.value = 0.25;
+
+      this.dry = this.ctx.createGain();
+      this.wet = this.ctx.createGain();
+      this.convolver = this.ctx.createConvolver();
+      this.convolver.buffer = this.makeImpulse(2.4, 2.6);
+
+      this.dry.connect(this.master);
+      this.convolver.connect(this.wet);
+      this.wet.connect(this.master);
+      this.master.connect(this.comp);
+      this.comp.connect(this.ctx.destination);
+      this.setReverb(state.reverb);
+    }
+
+    makeImpulse(duration, decay) {
+      const rate = this.ctx.sampleRate;
+      const length = Math.floor(rate * duration);
+      const buffer = this.ctx.createBuffer(2, length, rate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = buffer.getChannelData(ch);
+        for (let i = 0; i < length; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay);
+        }
+      }
+      return buffer;
+    }
+
+    setVolume(v) {
+      state.volume = v;
+      if (this.master) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.01);
+    }
+
+    setReverb(v) {
+      state.reverb = v;
+      if (!this.ctx) return;
+      this.wet.gain.setTargetAtTime(v * 0.7, this.ctx.currentTime, 0.02);
+      this.dry.gain.setTargetAtTime(1 - v * 0.25, this.ctx.currentTime, 0.02);
+    }
+
+    noteOn(midi, velocity = 1) {
+      this.init();
+      if (!this.ctx) return;
+      if (this.ctx.state === "suspended") this.ctx.resume();
+      if (this.voices.has(midi)) this.releaseVoice(midi);
+
+      const cfg = INSTRUMENTS[state.instrument];
+      const t = this.ctx.currentTime;
+      const freq = midiToFreq(midi);
+      const amp = this.ctx.createGain();
+
+      amp.gain.setValueAtTime(0.0001, t);
+      amp.gain.exponentialRampToValueAtTime(Math.max(0.0002, cfg.peak * velocity), t + cfg.attack);
+      amp.gain.exponentialRampToValueAtTime(
+        Math.max(0.0001, cfg.peak * velocity * cfg.sustain),
+        t + cfg.attack + cfg.decay
+      );
+
+      amp.connect(this.dry);
+      amp.connect(this.convolver);
+
+      const oscs = [];
+      for (const [mult, level, wave] of cfg.partials) {
+        const osc = this.ctx.createOscillator();
+        osc.type = wave;
+        osc.frequency.value = freq * mult;
+        const g = this.ctx.createGain();
+        g.gain.value = level;
+        osc.connect(g);
+        g.connect(amp);
+        osc.start(t);
+        oscs.push(osc);
+      }
+      this.voices.set(midi, { amp, oscs, cfg, pending: false });
+    }
+
+    noteOff(midi) {
+      const voice = this.voices.get(midi);
+      if (!voice) return;
+      if (this.sustain) { voice.pending = true; return; }
+      this.releaseVoice(midi);
+    }
+
+    releaseVoice(midi) {
+      const voice = this.voices.get(midi);
+      if (!voice || !this.ctx) return;
+      this.voices.delete(midi);
+      const t = this.ctx.currentTime;
+      const rel = Math.max(0.04, voice.cfg.release * state.releaseMul);
+      try {
+        voice.amp.gain.cancelScheduledValues(t);
+        voice.amp.gain.setTargetAtTime(0.0001, t, rel / 4);
+        voice.oscs.forEach((o) => o.stop(t + rel + 0.1));
+      } catch (_) { /* already stopped */ }
+    }
+
+    setSustain(on) {
+      this.sustain = on;
+      if (!on && this.ctx) {
+        for (const [midi, voice] of [...this.voices]) {
+          if (voice.pending) this.releaseVoice(midi);
+        }
+      }
+    }
+
+    click(accent = false) {
+      this.init();
+      if (!this.ctx) return;
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = "square";
+      osc.frequency.value = accent ? 1400 : 900;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(accent ? 0.12 : 0.07, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(t);
+      osc.stop(t + 0.08);
+    }
+
+    stopAll() {
+      for (const midi of [...this.voices.keys()]) this.releaseVoice(midi);
+    }
+  }
+
+  const audio = new AudioEngine();
+
+  /* ============================================================
+     DOM references
+     ============================================================ */
+  const $ = (id) => document.getElementById(id);
+  const kb = $("keyboard");
+  const keyEls = new Map();
+
+  /* ============================================================
+     KEYBOARD RENDERING
+     ============================================================ */
+  function buildKeyboard() {
+    kb.innerHTML = "";
+    keyEls.clear();
+    let whiteCount = 0;
+    for (let m = MIN_MIDI; m <= MAX_MIDI; m++) if (!isBlack(m)) whiteCount++;
+    const whitePct = 100 / whiteCount;
+    const blackPct = whitePct * 0.62;
+    let whiteIndex = 0;
+
+    for (let m = MIN_MIDI; m <= MAX_MIDI; m++) {
+      const black = isBlack(m);
+      const el = document.createElement("div");
+      el.className = "key " + (black ? "black" : "white");
+      el.dataset.midi = String(m);
+      if (black) {
+        el.style.left = (whiteIndex * whitePct - blackPct / 2) + "%";
+        el.style.width = blackPct + "%";
+      } else {
+        whiteIndex++;
+      }
+      const letter = document.createElement("span");
+      letter.className = "key-letter";
+      const name = document.createElement("span");
+      name.className = "note-name";
+      el.append(letter, name);
+      kb.appendChild(el);
+      keyEls.set(m, el);
+    }
+    refreshLabels();
+  }
+
+  function refreshLabels() {
+    const rev = reverseMap();
+    const base = 60 + state.octaveShift * 12;
+    for (const [midi, el] of keyEls) {
+      el.querySelector(".note-name").textContent = state.showNames ? shortName(midi) : "";
+      const key = rev[midi - base];
+      el.querySelector(".key-letter").textContent = state.showLetters && key ? key.toUpperCase() : "";
+    }
+  }
+
+  function setKeyActive(midi, on) {
+    const el = keyEls.get(midi);
+    if (el) el.classList.toggle("active", on);
+  }
+
+  function setTarget(midi) {
+    if (state.targetMidi !== null && keyEls.has(state.targetMidi)) {
+      keyEls.get(state.targetMidi).classList.remove("target");
+    }
+    state.targetMidi = midi;
+    if (midi !== null && midi >= MIN_MIDI && midi <= MAX_MIDI) {
+      keyEls.get(midi).classList.add("target");
+    }
+  }
+
+  /* ============================================================
+     NOTE PRESS / RELEASE (shared by all input sources)
+     ============================================================ */
+  function countMidi(midi) {
+    let n = 0;
+    for (const m of state.activeSources.values()) if (m === midi) n++;
+    return n;
+  }
+
+  function press(source, midi) {
+    if (midi < 0 || midi > 127) return;
+    if (state.activeSources.has(source)) {
+      if (state.activeSources.get(source) === midi) return;
+      release(source);
+    }
+    const before = countMidi(midi);
+    state.activeSources.set(source, midi);
+    if (before === 0) {
+      audio.noteOn(midi);
+      setKeyActive(midi, true);
+      updateStatus(midi);
+      if (!state.playingBack) {
+        recorderNoteOn(midi);
+        if (state.mode === "learn") handleLearnInput(midi);
+      }
+    }
+  }
+
+  function release(source) {
+    if (!state.activeSources.has(source)) return;
+    const midi = state.activeSources.get(source);
+    state.activeSources.delete(source);
+    if (countMidi(midi) === 0) {
+      audio.noteOff(midi);
+      setKeyActive(midi, false);
+      recorderNoteOff(midi);
+      const anyActive = [...state.activeSources.values()].some((m) => m === midi);
+      if (!anyActive) resetStatus();
+    }
+  }
+
+  function releaseAll() {
+    for (const source of [...state.activeSources.keys()]) release(source);
+  }
+
+  function updateStatus(midi) {
+    $("status-text").textContent = "Playing " + noteName(midi);
+    $("status-dot").classList.add("active");
+    $("note-readout").textContent = "Note: " + noteName(midi);
+    $("freq-readout").textContent = "Hz: " + midiToFreq(midi).toFixed(1);
+  }
+
+  function resetStatus() {
+    $("status-text").textContent = "Ready — press a key to play";
+    $("status-dot").classList.remove("active");
+  }
+
+  /* ---------------- physical keyboard ---------------- */
+  const IGNORE_KEYS = ["tab", "shift", "control", "alt", "meta", "escape", "enter", " ", "backspace"];
+  const IGNORE_TAGS = ["INPUT", "SELECT", "TEXTAREA"];
+
+  function onKeyDown(e) {
+    if (state.remapTarget !== null) {
+      e.preventDefault();
+      if (IGNORE_KEYS.includes(e.key.toLowerCase())) return;
+      assignRemap(e.key.toLowerCase());
+      return;
+    }
+    if (e.repeat) return;
+    if (IGNORE_TAGS.includes((e.target && e.target.tagName) || "")) return;
+    const key = e.key.toLowerCase();
+    if (key === " ") {
+      e.preventDefault();
+      setSustain(true);
+      return;
+    }
+    if (!(key in state.keyMap)) return;
+    e.preventDefault();
+    const midi = 60 + state.octaveShift * 12 + state.keyMap[key];
+    press("kb:" + key, midi);
+  }
+
+  function onKeyUp(e) {
+    const key = e.key.toLowerCase();
+    if (key === " ") { setSustain(false); return; }
+    release("kb:" + key);
+  }
+
+  function setSustain(on) {
+    state.sustain = on;
+    audio.setSustain(on);
+    const btn = $("sustain-btn");
+    btn.classList.toggle("on", on);
+    btn.innerHTML = on ? 'On <kbd>Space</kbd>' : 'Off <kbd>Space</kbd>';
+  }
+
+  /* ---------------- pointer / touch ---------------- */
+  let pointerMidi = null;
+  let pointerActive = false;
+
+  kb.addEventListener("pointerdown", (e) => {
+    const el = e.target.closest(".key");
+    if (!el) return;
+    audio.init();
+    pointerActive = true;
+    pointerMidi = Number(el.dataset.midi);
+    try { kb.setPointerCapture(e.pointerId); } catch (_) {}
+    press("pointer", pointerMidi);
+  });
+
+  kb.addEventListener("pointermove", (e) => {
+    if (!pointerActive) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const key = el && el.closest ? el.closest(".key") : null;
+    const midi = key ? Number(key.dataset.midi) : null;
+    if (midi !== pointerMidi) {
+      release("pointer");
+      pointerMidi = midi;
+      if (midi !== null) press("pointer", midi);
+    }
+  });
+
+  function endPointer() {
+    if (!pointerActive) return;
+    pointerActive = false;
+    release("pointer");
+    pointerMidi = null;
+  }
+  window.addEventListener("pointerup", endPointer);
+  window.addEventListener("pointercancel", endPointer);
+  window.addEventListener("blur", () => { releaseAll(); setSustain(false); });
+
+  /* ============================================================
+     LEARNING
+     ============================================================ */
+  const songState = { steps: [], index: 0, active: false, timers: [] };
+  const practiceState = { midi: null, mode: "sight", range: [60, 84], score: 0, streak: 0, best: 0, awaiting: false, timer: null };
+  const scaleState = { notes: [], index: 0, active: false, timers: [] };
+
+  function clearTimers(list) {
+    list.forEach((t) => clearTimeout(t));
+    list.length = 0;
+  }
+
+  function parseSong(key) {
+    return songs[key].map(([name, beats]) => ({ midi: nameToMidi(name), beats }));
+  }
+
+  function startSong() {
+    clearTimers(songState.timers);
+    songState.steps = parseSong($("song-select").value);
+    songState.index = 0;
+    songState.active = true;
+    renderSongStrip();
+    updateSongTarget();
+    showToast("Follow the glowing note — play it on your keyboard");
+  }
+
+  function renderSongStrip() {
+    const strip = $("song-strip");
+    strip.innerHTML = "";
+    songState.steps.forEach((step, i) => {
+      const chip = document.createElement("span");
+      chip.className = "note-chip";
+      chip.textContent = shortName(step.midi);
+      chip.dataset.index = String(i);
+      strip.appendChild(chip);
+    });
+  }
+
+  function updateSongStrip() {
+    [...$("song-strip").children].forEach((chip, i) => {
+      chip.classList.toggle("done", i < songState.index);
+      chip.classList.toggle("current", i === songState.index && songState.active);
+    });
+  }
+
+  function updateSongTarget() {
+    if (!songState.active) return;
+    const step = songState.steps[songState.index];
+    if (!step) return;
+    setTarget(step.midi);
+    $("song-target").textContent = noteName(step.midi);
+    $("song-count").textContent = `Note ${songState.index + 1} of ${songState.steps.length}`;
+    $("song-count").className = "target-sub";
+    $("song-progress").style.width = (songState.index / songState.steps.length * 100) + "%";
+    updateSongStrip();
+  }
+
+  function handleSongInput(midi) {
+    if (!songState.active) return;
+    const step = songState.steps[songState.index];
+    if (!step) return;
+    if (midi === step.midi) {
+      songState.index++;
+      if (songState.index >= songState.steps.length) {
+        songState.active = false;
+        setTarget(null);
+        $("song-target").textContent = "🎉";
+        $("song-count").textContent = "Song complete! Nice work.";
+        $("song-count").className = "target-sub good";
+        $("song-progress").style.width = "100%";
+        updateSongStrip();
+        showToast("Song complete! 🎉");
+      } else {
+        updateSongTarget();
+      }
+    } else {
+      $("song-count").textContent = "Not quite — try " + noteName(step.midi);
+      $("song-count").className = "target-sub bad";
+    }
+  }
+
+  function resetSong() {
+    clearTimers(songState.timers);
+    songState.active = false;
+    songState.index = 0;
+    setTarget(null);
+    $("song-target").textContent = "—";
+    $("song-count").textContent = "Press “Start learning”";
+    $("song-count").className = "target-sub";
+    $("song-progress").style.width = "0%";
+    updateSongStrip();
+  }
+
+  function demoSong() {
+    clearTimers(songState.timers);
+    resetSong();
+    const steps = parseSong($("song-select").value);
+    songState.steps = steps;
+    songState.index = 0;
+    renderSongStrip();
+    const speed = Number($("song-speed").value);
+    const beatMs = 620 - (speed - 1) * 80;
+    let t = 250;
+    steps.forEach((step, i) => {
+      const dwell = Math.max(120, step.beats * beatMs * 0.85);
+      songState.timers.push(setTimeout(() => {
+        audio.noteOn(step.midi);
+        setKeyActive(step.midi, true);
+        setTarget(step.midi);
+        [...$("song-strip").children].forEach((c, j) => c.classList.toggle("current", j === i));
+      }, t));
+      songState.timers.push(setTimeout(() => {
+        audio.noteOff(step.midi);
+        setKeyActive(step.midi, false);
+      }, t + dwell));
+      t += step.beats * beatMs;
+    });
+    songState.timers.push(setTimeout(() => {
+      setTarget(null);
+      [...$("song-strip").children].forEach((c) => c.classList.remove("current"));
+    }, t + 200));
+  }
+
+  /* ---------- note practice ---------- */
+  function newPracticeNote() {
+    if (practiceState.timer) { clearTimeout(practiceState.timer); practiceState.timer = null; }
+    const [lo, hi] = practiceState.range;
+    practiceState.midi = lo + Math.floor(Math.random() * (hi - lo + 1));
+    practiceState.awaiting = true;
+    const ear = practiceState.mode === "ear";
+    $("practice-label").textContent = ear ? "Listen and find" : "Find this note";
+    $("practice-target").textContent = ear ? "🔊 ?" : noteName(practiceState.midi);
+    $("practice-feedback").textContent = ear ? "Press the key you hear." : "Press the matching key on the piano.";
+    $("practice-feedback").className = "target-sub";
+    $("practice-score").textContent = String(practiceState.score);
+    $("practice-streak").textContent = String(practiceState.streak);
+    $("practice-best").textContent = String(practiceState.best);
+    if (ear) {
+      setTimeout(() => { audio.noteOn(practiceState.midi); setTimeout(() => audio.noteOff(practiceState.midi), 700); }, 180);
+    }
+  }
+
+  function handlePracticeInput(midi) {
+    if (!practiceState.awaiting || practiceState.midi === null) return;
+    const fb = $("practice-feedback");
+    if (midi === practiceState.midi) {
+      practiceState.score++;
+      practiceState.streak++;
+      practiceState.best = Math.max(practiceState.best, practiceState.streak);
+      practiceState.awaiting = false;
+      fb.textContent = "Correct! " + noteName(midi) + " ✓";
+      fb.className = "target-sub good";
+      $("practice-score").textContent = String(practiceState.score);
+      $("practice-streak").textContent = String(practiceState.streak);
+      $("practice-best").textContent = String(practiceState.best);
+      practiceState.timer = setTimeout(newPracticeNote, 700);
+    } else {
+      practiceState.streak = 0;
+      fb.textContent = "Not that one — try again.";
+      fb.className = "target-sub bad";
+      $("practice-streak").textContent = "0";
+    }
+  }
+
+  function resetPractice() {
+    practiceState.score = 0;
+    practiceState.streak = 0;
+    practiceState.best = 0;
+    newPracticeNote();
+  }
+
+  /* ---------- scales ---------- */
+  function buildScale() {
+    const rootPc = Number($("scale-root").value);
+    const intervals = SCALE_INTERVALS[$("scale-type").value];
+    const base = 48 + rootPc;
+    const notes = [];
+    for (let oct = 0; oct < 2; oct++) {
+      for (const iv of intervals) notes.push(base + oct * 12 + iv);
+    }
+    notes.push(base + 24);
+    return notes;
+  }
+
+  function renderScaleStrip() {
+    const strip = $("scale-strip");
+    strip.innerHTML = "";
+    scaleState.notes.forEach((m, i) => {
+      const chip = document.createElement("span");
+      chip.className = "note-chip";
+      chip.textContent = shortName(m);
+      chip.dataset.index = String(i);
+      strip.appendChild(chip);
+    });
+  }
+
+  function updateScaleTarget() {
+    if (!scaleState.active) return;
+    const midi = scaleState.notes[scaleState.index];
+    if (midi === undefined) return;
+    setTarget(midi);
+    $("scale-target").textContent = noteName(midi);
+    $("scale-count").textContent = `Note ${scaleState.index + 1} of ${scaleState.notes.length}`;
+    $("scale-count").className = "target-sub";
+    $("scale-progress").style.width = (scaleState.index / scaleState.notes.length * 100) + "%";
+    [...$("scale-strip").children].forEach((chip, i) => {
+      chip.classList.toggle("done", i < scaleState.index);
+      chip.classList.toggle("current", i === scaleState.index);
+    });
+  }
+
+  function startScale() {
+    clearTimers(scaleState.timers);
+    scaleState.notes = buildScale();
+    scaleState.index = 0;
+    scaleState.active = true;
+    renderScaleStrip();
+    updateScaleTarget();
+    showToast("Play the glowing notes in order");
+  }
+
+  function handleScaleInput(midi) {
+    if (!scaleState.active) return;
+    const target = scaleState.notes[scaleState.index];
+    if (midi === target) {
+      scaleState.index++;
+      if (scaleState.index >= scaleState.notes.length) {
+        scaleState.active = false;
+        setTarget(null);
+        $("scale-target").textContent = "🎉";
+        $("scale-count").textContent = "Scale complete! Beautiful.";
+        $("scale-count").className = "target-sub good";
+        $("scale-progress").style.width = "100%";
+        [...$("scale-strip").children].forEach((c) => { c.classList.remove("current"); c.classList.add("done"); });
+        showToast("Scale complete! 🎉");
+      } else {
+        updateScaleTarget();
+      }
+    } else {
+      $("scale-count").textContent = "Not quite — try " + noteName(target);
+      $("scale-count").className = "target-sub bad";
+    }
+  }
+
+  function demoScale() {
+    clearTimers(scaleState.timers);
+    scaleState.active = false;
+    setTarget(null);
+    scaleState.notes = buildScale();
+    renderScaleStrip();
+    const seq = [...scaleState.notes, ...scaleState.notes.slice(0, -1).reverse()];
+    let t = 200;
+    seq.forEach((midi, i) => {
+      scaleState.timers.push(setTimeout(() => {
+        audio.noteOn(midi);
+        setKeyActive(midi, true);
+        setTarget(midi);
+        [...$("scale-strip").children].forEach((c, j) => c.classList.toggle("current", j === Math.min(i, scaleState.notes.length - 1)));
+      }, t));
+      scaleState.timers.push(setTimeout(() => { audio.noteOff(midi); setKeyActive(midi, false); }, t + 220));
+      t += 290;
+    });
+    scaleState.timers.push(setTimeout(() => {
+      setTarget(null);
+      [...$("scale-strip").children].forEach((c) => c.classList.remove("current"));
+    }, t + 200));
+  }
+
+  function stopLearningDemos() {
+    clearTimers(songState.timers);
+    clearTimers(scaleState.timers);
+    songState.active = false;
+    scaleState.active = false;
+    setTarget(null);
+    audio.stopAll();
+    keyEls.forEach((el) => el.classList.remove("active"));
+  }
+
+  function handleLearnInput(midi) {
+    if (state.mode !== "learn") return;
+    const sub = document.querySelector(".learn-tab.active")?.dataset.learn;
+    if (sub === "songs") handleSongInput(midi);
+    else if (sub === "notes") handlePracticeInput(midi);
+    else if (sub === "scales") handleScaleInput(midi);
+  }
+
+  /* ============================================================
+     RECORDER & METRONOME
+     ============================================================ */
+  const recorder = {
+    recording: false,
+    notes: [],
+    open: new Map(),
+    start: 0,
+    timers: [],
+  };
+
+  function recorderNoteOn(midi) {
+    if (!recorder.recording) return;
+    const note = { midi, t: performance.now() - recorder.start, dur: 500 };
+    recorder.notes.push(note);
+    recorder.open.set(midi, note);
+    updateRecStatus();
+  }
+
+  function recorderNoteOff(midi) {
+    if (!recorder.recording) return;
+    const note = recorder.open.get(midi);
+    if (note) {
+      note.dur = Math.max(80, performance.now() - recorder.start - note.t);
+      recorder.open.delete(midi);
+    }
+  }
+
+  function updateRecStatus() {
+    $("rec-status").textContent = recorder.notes.length + " notes";
+  }
+
+  function toggleRecording() {
+    audio.init();
+    clearTimers(recorder.timers);
+    if (!recorder.recording) {
+      recorder.notes = [];
+      recorder.open.clear();
+      recorder.recording = true;
+      recorder.start = performance.now();
+      $("rec-btn").classList.add("on");
+      $("rec-btn").textContent = "● Recording";
+      $("rec-stop").disabled = false;
+      $("rec-play").disabled = true;
+      updateRecStatus();
+      showToast("Recording started — play some notes!");
+    } else {
+      recorder.recording = false;
+      $("rec-btn").classList.remove("on");
+      $("rec-btn").textContent = "● Record";
+      $("rec-stop").disabled = true;
+      $("rec-play").disabled = recorder.notes.length === 0;
+      showToast("Recording saved: " + recorder.notes.length + " notes");
+    }
+  }
+
+  function playRecording() {
+    if (!recorder.notes.length) return;
+    audio.init();
+    clearTimers(recorder.timers);
+    state.playingBack = true;
+    $("rec-play").classList.add("on");
+    recorder.notes.forEach((note, i) => {
+      const src = "rec:" + i;
+      recorder.timers.push(setTimeout(() => press(src, note.midi), note.t));
+      recorder.timers.push(setTimeout(() => release(src), note.t + Math.max(80, note.dur)));
+    });
+    const total = Math.max(0, ...recorder.notes.map((n) => n.t + n.dur));
+    recorder.timers.push(setTimeout(() => {
+      state.playingBack = false;
+      $("rec-play").classList.remove("on");
+    }, total + 150));
+  }
+
+  function stopPlayback() {
+    clearTimers(recorder.timers);
+    state.playingBack = false;
+    $("rec-play").classList.remove("on");
+    releaseAll();
+  }
+
+  const metro = { on: false, timer: null, beat: 0 };
+  function toggleMetronome() {
+    audio.init();
+    metro.on = !metro.on;
+    const btn = $("metro-btn");
+    btn.classList.toggle("on", metro.on);
+    btn.textContent = metro.on ? "On" : "Off";
+    if (metro.timer) { clearInterval(metro.timer); metro.timer = null; }
+    if (metro.on) {
+      metro.beat = 0;
+      const tick = () => { audio.click(metro.beat % 4 === 0); metro.beat++; };
+      tick();
+      const bpm = Math.max(40, Math.min(220, Number($("metro-bpm").value) || 90));
+      metro.timer = setInterval(tick, 60000 / bpm);
+    }
+  }
+
+  /* ============================================================
+     SETTINGS / UI WIRING
+     ============================================================ */
+  function applySettings() {
+    document.body.dataset.theme = state.theme;
+    audio.setVolume(state.volume);
+    audio.setReverb(state.reverb);
+    const oct = (state.octaveShift > 0 ? "+" : "") + state.octaveShift;
+    $("octave-value").textContent = oct;
+    $("chip-octave").textContent = "Octave: " + oct;
+
+    const setVal = (id, v) => { const el = $(id); if (el) el.value = String(v); };
+    const setChecked = (id, v) => { const el = $(id); if (el) el.checked = v; };
+    setVal("instrument", state.instrument); setVal("set-instrument", state.instrument);
+    setVal("volume", Math.round(state.volume * 100)); setVal("set-volume", Math.round(state.volume * 100));
+    setVal("reverb", Math.round(state.reverb * 100)); setVal("set-reverb", Math.round(state.reverb * 100));
+    setVal("theme", state.theme); setVal("set-theme", state.theme);
+    setVal("set-release", Math.round(state.releaseMul * 100));
+    $("set-volume-val").textContent = Math.round(state.volume * 100) + "%";
+    $("set-reverb-val").textContent = Math.round(state.reverb * 100) + "%";
+    $("set-release-val").textContent = Math.round(state.releaseMul * 100) + "%";
+    setChecked("show-names", state.showNames); setChecked("set-names", state.showNames);
+    setChecked("show-letters", state.showLetters); setChecked("set-letters", state.showLetters);
+    refreshLabels();
+    renderKeymap();
+  }
+
+  function shiftOctave(delta) {
+    releaseAll();
+    state.octaveShift = Math.max(-3, Math.min(3, state.octaveShift + delta));
+    refreshLabels();
+    saveSettings();
+    applySettings();
+  }
+
+  function renderKeymap() {
+    const grid = $("keymap-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    const rev = reverseMap();
+    Object.keys(rev).map(Number).sort((a, b) => a - b).forEach((offset) => {
+      const item = document.createElement("div");
+      item.className = "keymap-item";
+      item.dataset.offset = String(offset);
+      const lbl = document.createElement("span");
+      lbl.textContent = noteName(60 + offset);
+      const key = document.createElement("b");
+      key.textContent = rev[offset].toUpperCase();
+      item.append(lbl, key);
+      item.addEventListener("click", () => {
+        state.remapTarget = 60 + offset;
+        document.querySelectorAll(".keymap-item").forEach((el) => el.classList.remove("selected"));
+        item.classList.add("selected");
+        $("remap-status").textContent = `Now press a new key for ${noteName(state.remapTarget)}…`;
+      });
+      grid.appendChild(item);
+    });
+  }
+
+  function assignRemap(key) {
+    if (state.remapTarget === null) return;
+    const offset = state.remapTarget - 60;
+    for (const [k, v] of Object.entries(state.keyMap)) if (k === key || v === offset) delete state.keyMap[k];
+    state.keyMap[key] = offset;
+    state.remapTarget = null;
+    $("remap-status").textContent = `Assigned “${key.toUpperCase()}” — done. Click another note to remap more.`;
+    showToast(`Key ${key.toUpperCase()} → ${noteName(60 + offset)}`);
+    refreshLabels();
+    renderKeymap();
+    saveSettings();
+  }
+
+  let toastTimer = null;
+  function showToast(message) {
+    const el = $("toast");
+    el.textContent = message;
+    el.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  function openOverlay(id) { $(id).classList.remove("hidden"); }
+  function closeOverlay(id) { $(id).classList.add("hidden"); }
+
+  /* ---------------- event wiring ---------------- */
+  function wire() {
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keyup", onKeyUp);
+
+    // mode tabs
+    document.querySelectorAll(".mode-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".mode-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        state.mode = tab.dataset.mode;
+        $("panel-free").classList.toggle("hidden", state.mode !== "free");
+        $("panel-learn").classList.toggle("hidden", state.mode !== "learn");
+        stopLearningDemos();
+        if (state.mode === "learn") {
+          const sub = document.querySelector(".learn-tab.active")?.dataset.learn;
+          if (sub === "notes" && practiceState.midi === null) newPracticeNote();
+        }
+      });
+    });
+
+    // learn tabs
+    document.querySelectorAll(".learn-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll(".learn-tab").forEach((t) => t.classList.remove("active"));
+        tab.classList.add("active");
+        ["songs", "notes", "scales"].forEach((name) => {
+          $("learn-" + name).classList.toggle("hidden", tab.dataset.learn !== name);
+        });
+        stopLearningDemos();
+        if (tab.dataset.learn === "notes" && practiceState.midi === null) newPracticeNote();
+      });
+    });
+
+    // free controls
+    $("instrument").addEventListener("change", (e) => {
+      state.instrument = e.target.value;
+      $("set-instrument").value = e.target.value;
+      audio.stopAll();
+      saveSettings();
+    });
+    $("set-instrument").addEventListener("change", (e) => {
+      state.instrument = e.target.value;
+      $("instrument").value = e.target.value;
+      audio.stopAll();
+      saveSettings();
+    });
+    $("oct-down").addEventListener("click", () => shiftOctave(-1));
+    $("oct-up").addEventListener("click", () => shiftOctave(1));
+    $("sustain-btn").addEventListener("click", () => setSustain(!state.sustain));
+    $("rec-btn").addEventListener("click", toggleRecording);
+    $("rec-stop").addEventListener("click", () => {
+      if (recorder.recording) toggleRecording();
+      stopPlayback();
+    });
+    $("rec-play").addEventListener("click", playRecording);
+    $("metro-btn").addEventListener("click", toggleMetronome);
+    $("metro-bpm").addEventListener("change", () => {
+      if (metro.on) { toggleMetronome(); toggleMetronome(); }
+    });
+
+    // song controls
+    $("song-start").addEventListener("click", startSong);
+    $("song-demo").addEventListener("click", demoSong);
+    $("song-reset").addEventListener("click", resetSong);
+    $("song-hint").addEventListener("click", () => {
+      if (!songState.active) { showToast("Press Start learning first"); return; }
+      const midi = songState.steps[songState.index].midi;
+      setTarget(midi);
+      audio.noteOn(midi);
+      setTimeout(() => audio.noteOff(midi), 450);
+      $("song-count").textContent = "Hint: " + noteName(midi) + " — play it!";
+      $("song-count").className = "target-sub";
+    });
+    $("song-select").addEventListener("change", () => { resetSong(); stopLearningDemos(); });
+
+    // practice controls
+    $("practice-mode").addEventListener("change", (e) => {
+      practiceState.mode = e.target.value;
+      newPracticeNote();
+    });
+    $("practice-range").addEventListener("change", (e) => {
+      practiceState.range = e.target.value.split(",").map(Number);
+      newPracticeNote();
+    });
+    $("practice-new").addEventListener("click", newPracticeNote);
+    $("practice-repeat").addEventListener("click", () => {
+      if (practiceState.midi === null) return;
+      audio.noteOn(practiceState.midi);
+      setTimeout(() => audio.noteOff(practiceState.midi), 700);
+    });
+    $("practice-reset").addEventListener("click", resetPractice);
+
+    // scale controls
+    $("scale-start").addEventListener("click", startScale);
+    $("scale-demo").addEventListener("click", demoScale);
+    $("scale-root").addEventListener("change", () => { scaleState.active = false; setTarget(null); });
+    $("scale-type").addEventListener("change", () => { scaleState.active = false; setTarget(null); });
+
+    // volume / reverb / theme / labels (quick bar)
+    $("volume").addEventListener("input", (e) => {
+      const v = Number(e.target.value) / 100;
+      audio.setVolume(v);
+      $("set-volume").value = e.target.value;
+      $("set-volume-val").textContent = e.target.value + "%";
+      saveSettings();
+    });
+    $("reverb").addEventListener("input", (e) => {
+      const v = Number(e.target.value) / 100;
+      audio.setReverb(v);
+      $("set-reverb").value = e.target.value;
+      $("set-reverb-val").textContent = e.target.value + "%";
+      saveSettings();
+    });
+    $("theme").addEventListener("change", (e) => {
+      state.theme = e.target.value;
+      $("set-theme").value = e.target.value;
+      document.body.dataset.theme = state.theme;
+      saveSettings();
+    });
+    $("show-names").addEventListener("change", (e) => {
+      state.showNames = e.target.checked;
+      $("set-names").checked = e.target.checked;
+      refreshLabels(); saveSettings();
+    });
+    $("show-letters").addEventListener("change", (e) => {
+      state.showLetters = e.target.checked;
+      $("set-letters").checked = e.target.checked;
+      refreshLabels(); saveSettings();
+    });
+
+    // settings drawer
+    $("btn-settings").addEventListener("click", () => { renderKeymap(); openOverlay("settings-overlay"); });
+    $("settings-close").addEventListener("click", () => { state.remapTarget = null; closeOverlay("settings-overlay"); });
+    $("settings-overlay").addEventListener("click", (e) => {
+      if (e.target === $("settings-overlay")) { state.remapTarget = null; closeOverlay("settings-overlay"); }
+    });
+    $("set-volume").addEventListener("input", (e) => {
+      const v = Number(e.target.value) / 100;
+      audio.setVolume(v);
+      $("volume").value = e.target.value;
+      $("set-volume-val").textContent = e.target.value + "%";
+      saveSettings();
+    });
+    $("set-reverb").addEventListener("input", (e) => {
+      const v = Number(e.target.value) / 100;
+      audio.setReverb(v);
+      $("reverb").value = e.target.value;
+      $("set-reverb-val").textContent = e.target.value + "%";
+      saveSettings();
+    });
+    $("set-release").addEventListener("input", (e) => {
+      state.releaseMul = Number(e.target.value) / 100;
+      $("set-release-val").textContent = e.target.value + "%";
+      saveSettings();
+    });
+    $("set-theme").addEventListener("change", (e) => {
+      state.theme = e.target.value;
+      $("theme").value = e.target.value;
+      document.body.dataset.theme = state.theme;
+      saveSettings();
+    });
+    $("set-names").addEventListener("change", (e) => {
+      state.showNames = e.target.checked; $("show-names").checked = e.target.checked;
+      refreshLabels(); saveSettings();
+    });
+    $("set-letters").addEventListener("change", (e) => {
+      state.showLetters = e.target.checked; $("show-letters").checked = e.target.checked;
+      refreshLabels(); saveSettings();
+    });
+    $("remap-reset").addEventListener("click", () => {
+      state.keyMap = { ...DEFAULT_KEYMAP };
+      state.remapTarget = null;
+      $("remap-status").textContent = "Default layout restored.";
+      renderKeymap(); refreshLabels(); saveSettings();
+      showToast("Default keyboard layout restored");
+    });
+
+    // help
+    $("btn-help").addEventListener("click", () => openOverlay("help-overlay"));
+    $("help-close").addEventListener("click", () => closeOverlay("help-overlay"));
+    $("help-overlay").addEventListener("click", (e) => {
+      if (e.target === $("help-overlay")) closeOverlay("help-overlay");
+    });
+
+    // global escape
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      if (state.remapTarget !== null) {
+        state.remapTarget = null;
+        $("remap-status").textContent = "Remap cancelled.";
+        document.querySelectorAll(".keymap-item").forEach((el) => el.classList.remove("selected"));
+        return;
+      }
+      closeOverlay("settings-overlay");
+      closeOverlay("help-overlay");
+    });
+  }
+
+  /* ============================================================
+     INIT
+     ============================================================ */
+  function init() {
+    loadSettings();
+    buildKeyboard();
+    wire();
+    applySettings();
+    resetStatus();
+    practiceState.range = [60, 84];
+    $("practice-range").value = "60,84";
+  }
+
+  init();
+})();
