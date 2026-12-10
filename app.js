@@ -440,16 +440,25 @@
   const IGNORE_KEYS = ["tab", "shift", "control", "alt", "meta", "escape", "enter", " ", "backspace"];
   const IGNORE_TAGS = ["INPUT", "SELECT", "TEXTAREA"];
 
+  function markKeyDetected(key) {
+    const chip = $("chip-keys");
+    if (!chip) return;
+    chip.textContent = "⌨ " + key.toUpperCase();
+    chip.classList.add("live");
+  }
+
   function onKeyDown(e) {
+    const pressedKey = e.key.toLowerCase();
+    markKeyDetected(pressedKey);
     if (state.remapTarget !== null) {
       e.preventDefault();
-      if (IGNORE_KEYS.includes(e.key.toLowerCase())) return;
-      assignRemap(e.key.toLowerCase());
+      if (IGNORE_KEYS.includes(pressedKey)) return;
+      assignRemap(pressedKey);
       return;
     }
     if (e.repeat) return;
     if (IGNORE_TAGS.includes((e.target && e.target.tagName) || "")) return;
-    const key = e.key.toLowerCase();
+    const key = pressedKey;
     if (key === " ") {
       e.preventDefault();
       setSustain(true);
@@ -483,6 +492,9 @@
     const el = e.target.closest(".key");
     if (!el) return;
     audio.init();
+    if (document.activeElement && IGNORE_TAGS.includes(document.activeElement.tagName)) {
+      document.activeElement.blur();
+    }
     pointerActive = true;
     pointerMidi = Number(el.dataset.midi);
     try { kb.setPointerCapture(e.pointerId); } catch (_) {}
