@@ -510,6 +510,33 @@
     $("status-dot").classList.remove("active");
   }
 
+  function blurControls() {
+    const active = document.activeElement;
+    if (active && IGNORE_TAGS.includes(active.tagName) && typeof active.blur === "function") active.blur();
+  }
+
+  function echoPlayed(which, midi, ok, expected) {
+    const el = $(which + "-echo");
+    if (!el) return;
+    let text = "You played " + noteName(midi) + (ok ? " ✓" : " ✗");
+    if (!ok && expected !== undefined) text += " — looking for " + noteName(expected);
+    el.textContent = text;
+    el.className = "played-echo " + (ok ? "good" : "bad");
+  }
+
+  function clearEcho(which) {
+    const el = $(which + "-echo");
+    if (el) { el.textContent = "Last key: —"; el.className = "played-echo"; }
+  }
+
+  function updateKeyHint(which, midi, show) {
+    const el = $(which + "-keyhint");
+    if (!el) return;
+    if (!show || midi === null) { el.textContent = ""; return; }
+    const key = reverseMap()[midi - (60 + state.octaveShift * 12)];
+    el.textContent = key ? "Press: " + key.toUpperCase() : "Use − / + to reach this note";
+  }
+
   /* ---------------- physical keyboard ---------------- */
   const IGNORE_KEYS = ["tab", "shift", "control", "alt", "meta", "escape", "enter", " ", "backspace"];
   const IGNORE_TAGS = ["INPUT", "SELECT", "TEXTAREA"];
@@ -531,8 +558,13 @@
       return;
     }
     if (e.repeat) return;
-    if (IGNORE_TAGS.includes((e.target && e.target.tagName) || "")) return;
     const key = pressedKey;
+    if (IGNORE_TAGS.includes((e.target && e.target.tagName) || "")) {
+      // A dropdown or slider may still have focus after the user picked a song.
+      // A mapped key should still play a note instead of being swallowed.
+      if (!(key in state.keyMap)) return;
+      if (e.target && typeof e.target.blur === "function") e.target.blur();
+    }
     if (key === " ") {
       e.preventDefault();
       setSustain(true);
@@ -614,6 +646,7 @@
   }
 
   function startSong() {
+    blurControls();
     clearTimers(songState.timers);
     virt.stop();
     $("virtual-banner").classList.add("hidden");
@@ -653,6 +686,7 @@
     $("song-count").textContent = `Note ${songState.index + 1} of ${songState.steps.length}`;
     $("song-count").className = "target-sub";
     $("song-progress").style.width = (songState.index / songState.steps.length * 100) + "%";
+    updateKeyHint("song", step.midi, true);
     updateSongStrip();
   }
 
@@ -660,6 +694,7 @@
     if (!songState.active) return;
     const step = songState.steps[songState.index];
     if (!step) return;
+    echoPlayed("song", midi, midi === step.midi, step.midi);
     if (midi === step.midi) {
       songState.index++;
       if (songState.index >= songState.steps.length) {
@@ -689,10 +724,12 @@
     $("song-count").textContent = "Press “Start learning”";
     $("song-count").className = "target-sub";
     $("song-progress").style.width = "0%";
+    clearEcho("song");
     updateSongStrip();
   }
 
   function demoSong() {
+    blurControls();
     clearTimers(songState.timers);
     const key = $("song-select").value;
     songState.steps = parseSong(key);
@@ -712,6 +749,7 @@
 
   /* ---------- note practice ---------- */
   function newPracticeNote() {
+    blurControls();
     if (practiceState.timer) { clearTimeout(practiceState.timer); practiceState.timer = null; }
     const [lo, hi] = practiceState.range;
     practiceState.midi = lo + Math.floor(Math.random() * (hi - lo + 1));
@@ -724,6 +762,8 @@
     $("practice-score").textContent = String(practiceState.score);
     $("practice-streak").textContent = String(practiceState.streak);
     $("practice-best").textContent = String(practiceState.best);
+    clearEcho("practice");
+    updateKeyHint("practice", practiceState.midi, !ear);
     if (ear) {
       setTimeout(() => { audio.noteOn(practiceState.midi); setTimeout(() => audio.noteOff(practiceState.midi), 700); }, 180);
     }
@@ -732,6 +772,7 @@
   function handlePracticeInput(midi) {
     if (!practiceState.awaiting || practiceState.midi === null) return;
     const fb = $("practice-feedback");
+    echoPlayed("practice", midi, midi === practiceState.midi, practiceState.midi);
     if (midi === practiceState.midi) {
       practiceState.score++;
       practiceState.streak++;
@@ -792,6 +833,7 @@
     $("scale-count").textContent = `Note ${scaleState.index + 1} of ${scaleState.notes.length}`;
     $("scale-count").className = "target-sub";
     $("scale-progress").style.width = (scaleState.index / scaleState.notes.length * 100) + "%";
+    updateKeyHint("scale", midi, true);
     [...$("scale-strip").children].forEach((chip, i) => {
       chip.classList.toggle("done", i < scaleState.index);
       chip.classList.toggle("current", i === scaleState.index);
@@ -799,11 +841,13 @@
   }
 
   function startScale() {
+    blurControls();
     clearTimers(scaleState.timers);
     scaleState.notes = buildScale();
     scaleState.index = 0;
     scaleState.active = true;
     renderScaleStrip();
+    clearEcho("scale");
     updateScaleTarget();
     showToast("Play the glowing notes in order");
   }
@@ -811,6 +855,8 @@
   function handleScaleInput(midi) {
     if (!scaleState.active) return;
     const target = scaleState.notes[scaleState.index];
+    if (target === undefined) return;
+    echoPlayed("scale", midi, midi === target, target);
     if (midi === target) {
       scaleState.index++;
       if (scaleState.index >= scaleState.notes.length) {
@@ -1001,6 +1047,7 @@
   }
 
   function startVirtualPerformance() {
+    blurControls();
     stopLearningDemos();
     audio.init();
     const key = $("song-select").value;
@@ -1023,6 +1070,7 @@
   }
 
   function startPlayAlong() {
+    blurControls();
     stopLearningDemos();
     audio.init();
     startSong();
@@ -1235,6 +1283,15 @@
         $("panel-learn").classList.toggle("hidden", state.mode !== "learn");
         stopLearningDemos();
         if (state.mode === "learn") {
+          stopPlayback();
+          // Learning targets are written at their real pitches (C4 etc.), so the
+          // keyboard must be at octave 0 or the target can never be matched.
+          if (state.octaveShift !== 0) {
+            state.octaveShift = 0;
+            applySettings();
+            saveSettings();
+            showToast("Octave reset to 0 for learning");
+          }
           const sub = document.querySelector(".learn-tab.active")?.dataset.learn;
           if (sub === "notes" && practiceState.midi === null) newPracticeNote();
         }

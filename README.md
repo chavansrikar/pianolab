@@ -40,6 +40,9 @@ Then visit `http://localhost:8000`.
   - **Play along:** the virtual pianist plays the accompaniment while *you* play
     the glowing melody.
   - **Step by step / Melody only / Hint:** the original guided practice modes.
+    Entering Learn resets the octave to 0 so the displayed notes always match the
+    keyboard. Each target shows the exact key to press (e.g. “Press: A”) and an
+    on-screen readout confirms “You played C4 ✓ / ✗”.
   - **Tempo** slider controls the speed of all song playback. **Stop** halts everything.
 - **Note Practice:** read the note name and find it, or switch to "Listen and find
   it" to train your ear. Tracks score, streak and best streak, with three ranges.

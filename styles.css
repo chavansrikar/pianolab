@@ -185,6 +185,13 @@ input[type="number"] { width: 72px; }
 .target-sub { font-size: 13px; color: var(--muted); }
 .target-sub.good { color: #4ade80; font-weight: 700; }
 .target-sub.bad { color: #fb7185; font-weight: 700; }
+.played-echo {
+  font-size: 12px; font-weight: 700; padding: 5px 11px; border-radius: 999px;
+  background: rgba(255,255,255,.07); color: var(--muted);
+}
+.played-echo.good { color: #4ade80; background: rgba(74,222,128,.12); }
+.played-echo.bad { color: #fb7185; background: rgba(251,113,133,.12); }
+.key-hint { font-size: 12px; font-weight: 800; color: var(--accent); }
 .progress { height: 8px; border-radius: 99px; background: rgba(255,255,255,.09); margin: 16px 0 12px; overflow: hidden; }
 .progress-fill { height: 100%; width: 0%; border-radius: 99px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .25s; }
 .note-strip { display: flex; gap: 5px; flex-wrap: wrap; }
