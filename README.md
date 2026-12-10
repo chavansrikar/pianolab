@@ -33,8 +33,14 @@ Then visit `http://localhost:8000`.
 ## Learn
 
 - **Songs:** Twinkle Twinkle, Mary Had a Little Lamb, Ode to Joy, Jingle Bells.
-  The next note glows — play the matching key to advance. Use "Hear the song" to
-  listen first, "Hint" if you're stuck, and the speed slider to slow the demo down.
+  - **Virtual performance:** select a song and press the button — the whole song
+    plays itself (melody + chords + bass) with the piano keys lighting up, a live
+    note display, progress bar and playhead. This is sample-accurate because notes
+    are scheduled on the audio clock.
+  - **Play along:** the virtual pianist plays the accompaniment while *you* play
+    the glowing melody.
+  - **Step by step / Melody only / Hint:** the original guided practice modes.
+  - **Tempo** slider controls the speed of all song playback. **Stop** halts everything.
 - **Note Practice:** read the note name and find it, or switch to "Listen and find
   it" to train your ear. Tracks score, streak and best streak, with three ranges.
 - **Scales:** major, natural minor, pentatonic and chromatic scales in any root.

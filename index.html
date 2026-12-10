@@ -100,18 +100,32 @@
               </select>
             </div>
             <div class="control-group">
-              <label>Guide speed</label>
+              <label>Tempo <span id="song-tempo-label">Medium</span></label>
               <input type="range" id="song-speed" min="1" max="5" value="3" />
             </div>
             <div class="control-group">
-              <label>&nbsp;</label>
+              <label>Performance</label>
               <div class="button-row">
-                <button class="btn primary" id="song-start">Start learning</button>
-                <button class="btn" id="song-demo">▶ Hear the song</button>
+                <button class="btn primary" id="song-virtual">▶ Virtual performance</button>
+                <button class="btn" id="song-playalong">🎤 Play along</button>
+                <button class="btn ghost" id="song-stop">■ Stop</button>
+              </div>
+            </div>
+            <div class="control-group">
+              <label>Step by step</label>
+              <div class="button-row">
+                <button class="btn" id="song-start">Start learning</button>
+                <button class="btn" id="song-demo">▶ Melody only</button>
                 <button class="btn ghost" id="song-hint">💡 Hint</button>
                 <button class="btn ghost" id="song-reset">Reset</button>
               </div>
             </div>
+          </div>
+          <div class="virtual-banner hidden" id="virtual-banner">
+            <span class="virtual-dot"></span>
+            <strong id="virtual-title">Virtual performance</strong>
+            <span id="virtual-now">—</span>
+            <span class="virtual-time" id="virtual-time">0:00</span>
           </div>
           <div class="learn-stage">
             <div class="target-card">

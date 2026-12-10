@@ -88,6 +88,14 @@
     ],
   };
 
+  // Simple left-hand chords, one per 4-beat bar, for the virtual performance.
+  const SONG_CHORDS = {
+    twinkle: [[48, 52, 55], [53, 57, 60], [48, 52, 55], [55, 59, 62], [53, 57, 60], [48, 52, 55], [55, 59, 62], [48, 52, 55]],
+    mary: [[48, 52, 55], [55, 59, 62], [48, 52, 55], [53, 57, 60]],
+    ode: [[48, 52, 55], [55, 59, 62], [57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62], [48, 52, 55], [48, 52, 55]],
+    jingle: [[48, 52, 55], [55, 59, 62], [48, 52, 55], [53, 57, 60], [48, 52, 55], [55, 59, 62], [48, 52, 55], [48, 52, 55]],
+  };
+
   const SCALE_INTERVALS = {
     major: [0, 2, 4, 5, 7, 9, 11],
     minor: [0, 2, 3, 5, 7, 8, 10],
@@ -306,6 +314,54 @@
       osc.stop(t + 0.08);
     }
 
+    // Schedule a note far ahead of time using the audio clock (sample accurate).
+    // Returns a handle so a performance can be stopped instantly.
+    scheduleNote(midi, start, duration, velocity = 1) {
+      this.init();
+      if (!this.ctx) return null;
+      const cfg = INSTRUMENTS[state.instrument];
+      const t = Math.max(this.ctx.currentTime, start);
+      const dur = Math.max(0.08, duration);
+      const decay = Math.min(cfg.decay, Math.max(0.04, dur - cfg.attack));
+      const peak = Math.max(0.0002, cfg.peak * velocity);
+      const sustainLevel = Math.max(0.0001, peak * cfg.sustain);
+      const amp = this.ctx.createGain();
+
+      amp.gain.setValueAtTime(0.0001, t);
+      amp.gain.exponentialRampToValueAtTime(peak, t + cfg.attack);
+      amp.gain.exponentialRampToValueAtTime(sustainLevel, t + cfg.attack + decay);
+      amp.gain.setValueAtTime(sustainLevel, t + dur);
+      amp.gain.setTargetAtTime(0.0001, t + dur, cfg.release / 4);
+
+      amp.connect(this.dry);
+      amp.connect(this.convolver);
+      const oscs = [];
+      const freq = midiToFreq(midi);
+      for (const [mult, level, wave] of cfg.partials) {
+        const osc = this.ctx.createOscillator();
+        osc.type = wave;
+        osc.frequency.value = freq * mult;
+        const g = this.ctx.createGain();
+        g.gain.value = level;
+        osc.connect(g);
+        g.connect(amp);
+        osc.start(t);
+        osc.stop(t + dur + cfg.release + 0.15);
+        oscs.push(osc);
+      }
+      return { amp, oscs, stop: (when) => this.stopScheduled({ amp, oscs }, when) };
+    }
+
+    stopScheduled(handle, when) {
+      if (!handle || !this.ctx) return;
+      const t = when || this.ctx.currentTime;
+      try {
+        handle.amp.gain.cancelScheduledValues(t);
+        handle.amp.gain.setTargetAtTime(0.0001, t, 0.02);
+        handle.oscs.forEach((o) => o.stop(t + 0.1));
+      } catch (_) { /* already stopped */ }
+    }
+
     stopAll() {
       for (const midi of [...this.voices.keys()]) this.releaseVoice(midi);
     }
@@ -323,33 +379,51 @@
   /* ============================================================
      KEYBOARD RENDERING
      ============================================================ */
+  // Black keys sit exactly on the boundary between two white keys.
+  // Boundaries are measured in white-key widths inside an octave (C=0 ... B=6).
+  const BLACK_BOUNDARY = { 1: 1, 3: 2, 6: 4, 8: 5, 10: 6 };
+
   function buildKeyboard() {
     kb.innerHTML = "";
     keyEls.clear();
-    let whiteCount = 0;
-    for (let m = MIN_MIDI; m <= MAX_MIDI; m++) if (!isBlack(m)) whiteCount++;
-    const whitePct = 100 / whiteCount;
-    const blackPct = whitePct * 0.62;
-    let whiteIndex = 0;
+    let m = MIN_MIDI;
+    while (m <= MAX_MIDI) {
+      const groupStart = m;
+      const groupEnd = Math.min(m + 11, MAX_MIDI);
+      let whiteCount = 0;
+      for (let n = groupStart; n <= groupEnd; n++) if (!isBlack(n)) whiteCount++;
+      const whitePct = 100 / whiteCount;
+      const blackPct = whitePct * 0.62;
 
-    for (let m = MIN_MIDI; m <= MAX_MIDI; m++) {
-      const black = isBlack(m);
-      const el = document.createElement("div");
-      el.className = "key " + (black ? "black" : "white");
-      el.dataset.midi = String(m);
-      if (black) {
-        el.style.left = (whiteIndex * whitePct - blackPct / 2) + "%";
-        el.style.width = blackPct + "%";
-      } else {
-        whiteIndex++;
+      const group = document.createElement("div");
+      group.className = "octave" + (whiteCount < 7 ? " partial" : "");
+      group.style.flexBasis = (whiteCount * 40) + "px";
+
+      let whiteIndex = 0;
+      for (let n = groupStart; n <= groupEnd; n++) {
+        const pc = ((n % 12) + 12) % 12;
+        const black = isBlack(n);
+        const el = document.createElement("div");
+        el.className = "key " + (black ? "black" : "white");
+        el.dataset.midi = String(n);
+        if (black) {
+          el.style.left = (BLACK_BOUNDARY[pc] * whitePct - blackPct / 2) + "%";
+          el.style.width = blackPct + "%";
+        } else {
+          el.style.left = (whiteIndex * whitePct) + "%";
+          el.style.width = whitePct + "%";
+          whiteIndex++;
+        }
+        const letter = document.createElement("span");
+        letter.className = "key-letter";
+        const name = document.createElement("span");
+        name.className = "note-name";
+        el.append(letter, name);
+        group.appendChild(el);
+        keyEls.set(n, el);
       }
-      const letter = document.createElement("span");
-      letter.className = "key-letter";
-      const name = document.createElement("span");
-      name.className = "note-name";
-      el.append(letter, name);
-      kb.appendChild(el);
-      keyEls.set(m, el);
+      kb.appendChild(group);
+      m = groupEnd + 1;
     }
     refreshLabels();
   }
@@ -541,6 +615,8 @@
 
   function startSong() {
     clearTimers(songState.timers);
+    virt.stop();
+    $("virtual-banner").classList.add("hidden");
     songState.steps = parseSong($("song-select").value);
     songState.index = 0;
     songState.active = true;
@@ -618,32 +694,20 @@
 
   function demoSong() {
     clearTimers(songState.timers);
-    resetSong();
-    const steps = parseSong($("song-select").value);
-    songState.steps = steps;
+    const key = $("song-select").value;
+    songState.steps = parseSong(key);
     songState.index = 0;
     renderSongStrip();
-    const speed = Number($("song-speed").value);
-    const beatMs = 620 - (speed - 1) * 80;
-    let t = 250;
-    steps.forEach((step, i) => {
-      const dwell = Math.max(120, step.beats * beatMs * 0.85);
-      songState.timers.push(setTimeout(() => {
-        audio.noteOn(step.midi);
-        setKeyActive(step.midi, true);
-        setTarget(step.midi);
-        [...$("song-strip").children].forEach((c, j) => c.classList.toggle("current", j === i));
-      }, t));
-      songState.timers.push(setTimeout(() => {
-        audio.noteOff(step.midi);
-        setKeyActive(step.midi, false);
-      }, t + dwell));
-      t += step.beats * beatMs;
-    });
-    songState.timers.push(setTimeout(() => {
-      setTarget(null);
-      [...$("song-strip").children].forEach((c) => c.classList.remove("current"));
-    }, t + 200));
+    const { events, totalSec, stepCount } = buildSongEvents(key, false);
+    const banner = $("virtual-banner");
+    banner.classList.remove("hidden");
+    banner.classList.add("playing");
+    $("virtual-title").textContent = "▶ Melody only";
+    $("virtual-now").textContent = "—";
+    $("song-count").textContent = "Listening…";
+    $("song-count").className = "target-sub";
+    $("song-progress").style.width = "0%";
+    virt.play(events, { totalSec, stepCount, mode: "demo" });
   }
 
   /* ---------- note practice ---------- */
@@ -799,6 +863,8 @@
     setTarget(null);
     audio.stopAll();
     keyEls.forEach((el) => el.classList.remove("active"));
+    virt.stop();
+    $("virtual-banner").classList.add("hidden");
   }
 
   function handleLearnInput(midi) {
@@ -807,6 +873,169 @@
     if (sub === "songs") handleSongInput(midi);
     else if (sub === "notes") handlePracticeInput(midi);
     else if (sub === "scales") handleScaleInput(midi);
+  }
+
+  /* ============================================================
+     VIRTUAL PERFORMANCE (auto-play a selected song)
+     ============================================================ */
+  const virt = {
+    handles: [],
+    timers: [],
+    playing: false,
+    startedAt: 0,
+    totalSec: 0,
+
+    clear() {
+      this.handles.forEach((h) => audio.stopScheduled(h));
+      this.handles = [];
+      this.timers.forEach((t) => clearTimeout(t));
+      this.timers = [];
+    },
+
+    play(events, opts = {}) {
+      this.clear();
+      audio.init();
+      if (!audio.ctx) return;
+      this.playing = true;
+      this.totalSec = opts.totalSec || 0;
+      this.startedAt = Date.now();
+      const now = audio.ctx.currentTime;
+      const startAt = now + 0.12;
+
+      events.forEach((ev) => {
+        const handle = audio.scheduleNote(ev.midi, startAt + ev.start, ev.dur, ev.velocity);
+        if (handle) this.handles.push(handle);
+        if (ev.visual) {
+          const delay = (startAt - now + ev.start) * 1000;
+          this.timers.push(setTimeout(() => {
+            setKeyActive(ev.midi, true);
+            if (ev.stepIndex !== undefined) {
+              setTarget(ev.midi);
+              $("virtual-now").textContent = noteName(ev.midi);
+              const count = opts.stepCount || 1;
+              $("song-count").textContent = `Note ${ev.stepIndex + 1} of ${count}`;
+              $("song-count").className = "target-sub";
+              $("song-progress").style.width = ((ev.stepIndex + 1) / count * 100) + "%";
+              [...$("song-strip").children].forEach((c, i) => c.classList.toggle("current", i === ev.stepIndex));
+            }
+          }, delay));
+          this.timers.push(setTimeout(() => setKeyActive(ev.midi, false), delay + ev.dur * 1000));
+        }
+      });
+
+      const tick = () => {
+        if (!this.playing) return;
+        const elapsed = (Date.now() - this.startedAt) / 1000;
+        $("virtual-time").textContent = formatTime(Math.max(0, elapsed));
+        if (elapsed >= this.totalSec) { this.finish(); return; }
+        this.timers.push(setTimeout(tick, 100));
+      };
+      tick();
+    },
+
+    finish() {
+      if (!this.playing) return;
+      this.playing = false;
+      this.clear();
+      const banner = $("virtual-banner");
+      banner.classList.remove("playing");
+      $("virtual-title").textContent = "Performance complete 🎉";
+      $("virtual-now").textContent = "🎉";
+      $("virtual-time").textContent = formatTime(this.totalSec);
+      setTarget(null);
+      keyEls.forEach((el) => el.classList.remove("active"));
+      [...$("song-strip").children].forEach((c) => { c.classList.remove("current"); c.classList.add("done"); });
+      showToast("Performance complete!");
+    },
+
+    stop() {
+      this.playing = false;
+      this.clear();
+      const banner = $("virtual-banner");
+      if (banner) banner.classList.remove("playing");
+      if ($("virtual-now")) $("virtual-now").textContent = "—";
+      if ($("virtual-time")) $("virtual-time").textContent = "0:00";
+      setTarget(null);
+      keyEls.forEach((el) => el.classList.remove("active"));
+      [...$("song-strip").children].forEach((c) => c.classList.remove("current"));
+    },
+  };
+
+  function formatTime(seconds) {
+    const total = Math.max(0, Math.floor(seconds));
+    return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
+  }
+
+  function beatSeconds() {
+    const speed = Number($("song-speed").value) || 3;
+    return (700 - (speed - 1) * 90) / 1000;
+  }
+
+  function buildSongEvents(songKey, withAccompaniment) {
+    const steps = parseSong(songKey);
+    const beatSec = beatSeconds();
+    const events = [];
+    let beat = 0;
+    steps.forEach((step, i) => {
+      events.push({
+        midi: step.midi,
+        start: beat * beatSec,
+        dur: Math.max(0.12, step.beats * beatSec * 0.88),
+        velocity: 0.95,
+        visual: true,
+        stepIndex: i,
+      });
+      beat += step.beats;
+    });
+    if (withAccompaniment) {
+      const chords = SONG_CHORDS[songKey] || [];
+      for (let bar = 0, b = 0; b < beat; bar++, b += 4) {
+        const chord = chords[bar % chords.length];
+        if (!chord) continue;
+        const chordDur = Math.min(4 * beatSec * 0.92, 2.2);
+        chord.forEach((m) => events.push({ midi: m, start: b * beatSec, dur: chordDur, velocity: 0.24, visual: false, kind: "chord" }));
+        events.push({ midi: chord[0] - 12, start: b * beatSec, dur: Math.min(chordDur, 1.1), velocity: 0.30, visual: false, kind: "bass" });
+      }
+    }
+    return { events, totalSec: beat * beatSec, stepCount: steps.length, beatSec };
+  }
+
+  function startVirtualPerformance() {
+    stopLearningDemos();
+    audio.init();
+    const key = $("song-select").value;
+    const { events, totalSec, stepCount } = buildSongEvents(key, true);
+    songState.steps = parseSong(key);
+    songState.index = 0;
+    renderSongStrip();
+    const banner = $("virtual-banner");
+    banner.classList.remove("hidden");
+    banner.classList.add("playing");
+    const select = $("song-select");
+    const label = (select.selectedOptions && select.selectedOptions[0] && select.selectedOptions[0].text) || key;
+    $("virtual-title").textContent = "🎹 " + label + " — virtual pianist";
+    $("virtual-now").textContent = "—";
+    $("song-count").textContent = "Performing…";
+    $("song-count").className = "target-sub";
+    $("song-progress").style.width = "0%";
+    virt.play(events, { totalSec, stepCount, mode: "virtual" });
+    showToast("Virtual performance started — enjoy the show!");
+  }
+
+  function startPlayAlong() {
+    stopLearningDemos();
+    audio.init();
+    startSong();
+    const key = $("song-select").value;
+    const { events, totalSec } = buildSongEvents(key, true);
+    const backing = events.filter((e) => e.kind);
+    const banner = $("virtual-banner");
+    banner.classList.remove("hidden");
+    banner.classList.add("playing");
+    $("virtual-title").textContent = "🎤 Play along — you play the glowing melody";
+    $("virtual-now").textContent = "—";
+    virt.play(backing, { totalSec, mode: "playalong" });
+    showToast("Backing track on — play the glowing notes!");
   }
 
   /* ============================================================
@@ -1055,7 +1284,20 @@
     // song controls
     $("song-start").addEventListener("click", startSong);
     $("song-demo").addEventListener("click", demoSong);
-    $("song-reset").addEventListener("click", resetSong);
+    $("song-virtual").addEventListener("click", startVirtualPerformance);
+    $("song-playalong").addEventListener("click", startPlayAlong);
+    $("song-stop").addEventListener("click", () => {
+      stopLearningDemos();
+      resetSong();
+      showToast("Stopped");
+    });
+    const updateTempoLabel = () => {
+      const names = ["Very slow", "Slow", "Medium", "Fast", "Very fast"];
+      $("song-tempo-label").textContent = names[Number($("song-speed").value) - 1] || "Medium";
+    };
+    $("song-speed").addEventListener("input", updateTempoLabel);
+    updateTempoLabel();
+    $("song-reset").addEventListener("click", () => { virt.stop(); resetSong(); });
     $("song-hint").addEventListener("click", () => {
       if (!songState.active) { showToast("Press Start learning first"); return; }
       const midi = songState.steps[songState.index].midi;
