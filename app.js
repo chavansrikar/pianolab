@@ -182,7 +182,8 @@
       }
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) { showToast("Audio is not supported in this browser"); return; }
-      this.ctx = new AC();
+      // Ask the browser for its smallest possible audio buffer.
+      this.ctx = new AC({ latencyHint: "interactive" });
 
       this.master = this.ctx.createGain();
       this.master.gain.value = state.volume;
@@ -197,7 +198,7 @@
       this.dry = this.ctx.createGain();
       this.wet = this.ctx.createGain();
       this.convolver = this.ctx.createConvolver();
-      this.convolver.buffer = this.makeImpulse(2.4, 2.6);
+      this.convolver.buffer = this.makeImpulse(1.6, 2.4);
 
       this.dry.connect(this.master);
       this.convolver.connect(this.wet);
@@ -297,10 +298,10 @@
       }
     }
 
-    click(accent = false) {
+    click(accent = false, when) {
       this.init();
       if (!this.ctx) return;
-      const t = this.ctx.currentTime;
+      const t = when === undefined ? this.ctx.currentTime : when;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
       osc.type = "square";
@@ -369,6 +370,23 @@
 
   const audio = new AudioEngine();
 
+  // Browsers only allow audio after a user gesture. Create and resume the
+  // context on the very first touch/click/key so the first note is not late.
+  let audioUnlocked = false;
+  function unlockAudio() {
+    if (audioUnlocked) return;
+    audioUnlocked = true;
+    audio.init();
+    const chip = $("chip-latency");
+    if (chip) {
+      const ms = Math.round((audio.ctx && audio.ctx.baseLatency ? audio.ctx.baseLatency : 0) * 1000);
+      chip.textContent = "⚡ " + (ms ? ms + "ms audio" : "Audio ready");
+    }
+  }
+  document.addEventListener("pointerdown", unlockAudio, true);
+  document.addEventListener("touchstart", unlockAudio, true);
+  document.addEventListener("keydown", unlockAudio, true);
+
   /* ============================================================
      DOM references
      ============================================================ */
@@ -406,6 +424,7 @@
         const el = document.createElement("div");
         el.className = "key " + (black ? "black" : "white");
         el.dataset.midi = String(n);
+        el.title = noteName(n);
         if (black) {
           el.style.left = (BLACK_BOUNDARY[pc] * whitePct - blackPct / 2) + "%";
           el.style.width = blackPct + "%";
@@ -458,8 +477,12 @@
   /* ============================================================
      FALLING-NOTE VISUALIZER (canvas above the piano)
      ============================================================ */
+  // Use the audio clock as the single source of truth so visuals and sound
+  // cannot drift apart, even if timers are throttled by the browser.
+  const audioNow = () => audio.ctx ? audio.ctx.currentTime : performance.now() / 1000;
+
   const visualizer = {
-    canvas: null, ctx: null, notes: [], impacts: [], started: false, fallMs: 1500,
+    canvas: null, ctx: null, notes: [], impacts: [], started: false, fallSec: 1.5,
 
     init() {
       if (this.started) return;
@@ -488,19 +511,19 @@
     add(midi, hitAt, duration) {
       this.init();
       if (!this.ctx) return;
-      this.notes.push({ midi, hitAt: hitAt || Date.now() + this.fallMs, dur: duration || 0.3 });
+      this.notes.push({ midi, hitAt: hitAt === undefined ? audioNow() + this.fallSec : hitAt, dur: duration || 0.3 });
     },
 
     impact(midi) {
       this.init();
       if (!this.ctx) return;
-      this.impacts.push({ midi, at: Date.now() });
+      this.impacts.push({ midi, at: audioNow() });
     },
 
     loop() {
       const ctx = this.ctx;
       if (!ctx) return;
-      const now = Date.now();
+      const now = audioNow();
       const W = 880, H = 140, hitY = H - 14;
       ctx.clearRect(0, 0, W, H);
 
@@ -516,9 +539,9 @@
       ctx.strokeStyle = line; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(0, hitY); ctx.lineTo(W, hitY); ctx.stroke();
 
-      this.notes = this.notes.filter((n) => now < n.hitAt + 450);
+      this.notes = this.notes.filter((n) => now < n.hitAt + 0.45);
       for (const n of this.notes) {
-        const progress = 1 - (n.hitAt - now) / this.fallMs;
+        const progress = 1 - (n.hitAt - now) / this.fallSec;
         const y = Math.min(hitY, progress * hitY);
         const x = this.xFor(n.midi);
         const w = isBlack(n.midi) ? 22 : 30;
@@ -536,22 +559,22 @@
         ctx.fill();
         ctx.restore();
         if (now >= n.hitAt) {
-          const fade = Math.max(0, 1 - (now - n.hitAt) / 450);
+          const fade = Math.max(0, 1 - (now - n.hitAt) / 0.45);
           ctx.fillStyle = "hsla(" + hue + ",95%,80%," + (fade * 0.4) + ")";
           ctx.fillRect(x - w / 2, hitY - 2, w, 4);
         }
       }
 
-      this.impacts = this.impacts.filter((im) => now - im.at < 520);
+      this.impacts = this.impacts.filter((im) => now - im.at < 0.52);
       for (const im of this.impacts) {
-        const t = (now - im.at) / 520;
+        const t = (now - im.at) / 0.52;
         const x = this.xFor(im.midi);
         const hue = (((im.midi % 12) + 12) % 12) * 30;
         ctx.strokeStyle = "hsla(" + hue + ",95%,72%," + (1 - t) + ")";
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(x, hitY, 6 + t * 46, 0, Math.PI * 2); ctx.stroke();
       }
-      requestAnimationFrame(() => this.loop());
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => this.loop());
     },
   };
 
@@ -1006,21 +1029,24 @@
     scaleState.notes = buildScale();
     renderScaleStrip();
     const seq = [...scaleState.notes, ...scaleState.notes.slice(0, -1).reverse()];
-    let t = 200;
-    seq.forEach((midi, i) => {
-      scaleState.timers.push(setTimeout(() => {
-        audio.noteOn(midi);
-        setKeyActive(midi, true);
-        setTarget(midi);
-        [...$("scale-strip").children].forEach((c, j) => c.classList.toggle("current", j === Math.min(i, scaleState.notes.length - 1)));
-      }, t));
-      scaleState.timers.push(setTimeout(() => { audio.noteOff(midi); setKeyActive(midi, false); }, t + 220));
-      t += 290;
+    const step = 0.29;
+    const events = seq.map((midi, i) => ({
+      midi, start: i * step, dur: 0.23, velocity: 0.85, visual: true,
+      stepIndex: Math.min(i, scaleState.notes.length - 1),
+    }));
+    const banner = $("virtual-banner");
+    banner.classList.remove("hidden");
+    banner.classList.add("playing");
+    $("virtual-title").textContent = "▶ Scale demo";
+    $("virtual-now").textContent = "—";
+    virt.play(events, {
+      totalSec: seq.length * step,
+      stepCount: scaleState.notes.length,
+      panel: "scale",
+      mode: "scale-demo",
+      doneTitle: "Scale demo complete 🎉",
+      doneToast: "Scale demo complete!",
     });
-    scaleState.timers.push(setTimeout(() => {
-      setTarget(null);
-      [...$("scale-strip").children].forEach((c) => c.classList.remove("current"));
-    }, t + 200));
   }
 
   function stopLearningDemos() {
@@ -1048,16 +1074,21 @@
      ============================================================ */
   const virt = {
     handles: [],
-    timers: [],
+    raf: null,
     playing: false,
-    startedAt: 0,
+    events: [],
+    opts: {},
+    startAt: 0,
     totalSec: 0,
 
     clear() {
       this.handles.forEach((h) => audio.stopScheduled(h));
       this.handles = [];
-      this.timers.forEach((t) => clearTimeout(t));
-      this.timers = [];
+      if (this.raf !== null) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(this.raf);
+        clearTimeout(this.raf);
+        this.raf = null;
+      }
     },
 
     play(events, opts = {}) {
@@ -1065,41 +1096,56 @@
       audio.init();
       if (!audio.ctx) return;
       this.playing = true;
+      this.opts = opts;
       this.totalSec = opts.totalSec || 0;
-      this.startedAt = Date.now();
-      const now = audio.ctx.currentTime;
-      const startAt = now + 0.12;
+      this.startAt = audio.ctx.currentTime + 0.06;
+      this.events = events.map((ev) => ({ ...ev, at: this.startAt + ev.start, shown: false, hidden: false }));
 
-      events.forEach((ev) => {
-        const handle = audio.scheduleNote(ev.midi, startAt + ev.start, ev.dur, ev.velocity);
+      this.events.forEach((ev) => {
+        const handle = audio.scheduleNote(ev.midi, ev.at, ev.dur, ev.velocity);
         if (handle) this.handles.push(handle);
-        if (ev.visual) {
-          const delay = (startAt - now + ev.start) * 1000;
-          visualizer.add(ev.midi, Date.now() + delay, ev.dur);
-          this.timers.push(setTimeout(() => {
-            setKeyActive(ev.midi, true);
-            if (ev.stepIndex !== undefined) {
-              setTarget(ev.midi);
-              $("virtual-now").textContent = noteName(ev.midi);
-              const count = opts.stepCount || 1;
-              $("song-count").textContent = `Note ${ev.stepIndex + 1} of ${count}`;
+        if (ev.visual) visualizer.add(ev.midi, ev.at, ev.dur);
+      });
+      this.step();
+    },
+
+    // One animation loop driven by the audio clock. No per-note timers means
+    // no timer throttling drift and no accumulated visual latency.
+    step() {
+      if (!this.playing || !audio.ctx) return;
+      const t = audio.ctx.currentTime;
+      for (const ev of this.events) {
+        if (ev.visual && !ev.shown && t >= ev.at) {
+          ev.shown = true;
+          setKeyActive(ev.midi, true);
+          if (ev.stepIndex !== undefined) {
+            setTarget(ev.midi);
+            const count = this.opts.stepCount || 1;
+            $("virtual-now").textContent = noteName(ev.midi);
+            if (this.opts.panel === "scale") {
+              $("scale-target").textContent = noteName(ev.midi);
+              $("scale-count").textContent = "Note " + (ev.stepIndex + 1) + " of " + count;
+              $("scale-count").className = "target-sub";
+              $("scale-progress").style.width = ((ev.stepIndex + 1) / count * 100) + "%";
+              [...$("scale-strip").children].forEach((c, i) => c.classList.toggle("current", i === ev.stepIndex));
+            } else {
+              $("song-count").textContent = "Note " + (ev.stepIndex + 1) + " of " + count;
               $("song-count").className = "target-sub";
               $("song-progress").style.width = ((ev.stepIndex + 1) / count * 100) + "%";
               [...$("song-strip").children].forEach((c, i) => c.classList.toggle("current", i === ev.stepIndex));
             }
-          }, delay));
-          this.timers.push(setTimeout(() => setKeyActive(ev.midi, false), delay + ev.dur * 1000));
+          }
         }
-      });
-
-      const tick = () => {
-        if (!this.playing) return;
-        const elapsed = (Date.now() - this.startedAt) / 1000;
-        $("virtual-time").textContent = formatTime(Math.max(0, elapsed));
-        if (elapsed >= this.totalSec) { this.finish(); return; }
-        this.timers.push(setTimeout(tick, 100));
-      };
-      tick();
+        if (ev.visual && ev.shown && !ev.hidden && t >= ev.at + ev.dur) {
+          ev.hidden = true;
+          setKeyActive(ev.midi, false);
+        }
+      }
+      const elapsed = t - this.startAt;
+      if ($("virtual-time")) $("virtual-time").textContent = formatTime(Math.max(0, elapsed));
+      if (elapsed >= this.totalSec) { this.finish(); return; }
+      if (typeof requestAnimationFrame === "function") this.raf = requestAnimationFrame(() => this.step());
+      else this.raf = setTimeout(() => this.step(), 16);
     },
 
     finish() {
@@ -1107,15 +1153,17 @@
       this.playing = false;
       this.clear();
       const banner = $("virtual-banner");
-      banner.classList.remove("playing");
-      $("virtual-title").textContent = "Performance complete 🎉";
+      if (banner) banner.classList.remove("playing");
+      $("virtual-title").textContent = this.opts.doneTitle || "Performance complete 🎉";
       $("virtual-now").textContent = "🎉";
       $("virtual-time").textContent = formatTime(this.totalSec);
       setTarget(null);
       keyEls.forEach((el) => el.classList.remove("active"));
-      [...$("song-strip").children].forEach((c) => { c.classList.remove("current"); c.classList.add("done"); });
-      showToast("Performance complete!");
-      celebrate();
+      const strip = this.opts.panel === "scale" ? $("scale-strip") : $("song-strip");
+      [...strip.children].forEach((c) => { c.classList.remove("current"); c.classList.add("done"); });
+      showToast(this.opts.doneToast || "Performance complete!");
+      if (this.opts.celebrate !== false) celebrate();
+      if (typeof this.opts.onDone === "function") this.opts.onDone();
     },
 
     stop() {
@@ -1127,7 +1175,9 @@
       if ($("virtual-time")) $("virtual-time").textContent = "0:00";
       setTarget(null);
       keyEls.forEach((el) => el.classList.remove("active"));
-      [...$("song-strip").children].forEach((c) => c.classList.remove("current"));
+      const strip = this.opts.panel === "scale" ? $("scale-strip") : $("song-strip");
+      [...strip.children].forEach((c) => c.classList.remove("current"));
+      if (typeof this.opts.onDone === "function") this.opts.onDone();
     },
   };
 
@@ -1270,28 +1320,41 @@
     if (!recorder.notes.length) return;
     audio.init();
     clearTimers(recorder.timers);
+    virt.stop();
     state.playingBack = true;
     $("rec-play").classList.add("on");
-    recorder.notes.forEach((note, i) => {
-      const src = "rec:" + i;
-      recorder.timers.push(setTimeout(() => press(src, note.midi), note.t));
-      recorder.timers.push(setTimeout(() => release(src), note.t + Math.max(80, note.dur)));
+    const banner = $("virtual-banner");
+    banner.classList.remove("hidden");
+    banner.classList.add("playing");
+    $("virtual-title").textContent = "▶ Recording playback";
+    $("virtual-now").textContent = "—";
+    const events = recorder.notes.map((n) => ({
+      midi: n.midi,
+      start: n.t / 1000,
+      dur: Math.max(0.08, n.dur / 1000),
+      velocity: 0.95,
+      visual: true,
+    }));
+    const totalSec = Math.max(0, ...recorder.notes.map((n) => (n.t + n.dur) / 1000));
+    virt.play(events, {
+      totalSec,
+      mode: "record",
+      doneTitle: "Playback complete",
+      doneToast: "Playback complete",
+      celebrate: false,
+      onDone: () => { state.playingBack = false; $("rec-play").classList.remove("on"); },
     });
-    const total = Math.max(0, ...recorder.notes.map((n) => n.t + n.dur));
-    recorder.timers.push(setTimeout(() => {
-      state.playingBack = false;
-      $("rec-play").classList.remove("on");
-    }, total + 150));
   }
 
   function stopPlayback() {
     clearTimers(recorder.timers);
+    if (state.playingBack) virt.stop();
     state.playingBack = false;
     $("rec-play").classList.remove("on");
     releaseAll();
   }
 
-  const metro = { on: false, timer: null, beat: 0 };
+  const metro = { on: false, timer: null, beat: 0, nextTime: 0 };
   function toggleMetronome() {
     audio.init();
     metro.on = !metro.on;
@@ -1301,10 +1364,19 @@
     if (metro.timer) { clearInterval(metro.timer); metro.timer = null; }
     if (metro.on) {
       metro.beat = 0;
-      const tick = () => { audio.click(metro.beat % 4 === 0); metro.beat++; };
-      tick();
-      const bpm = Math.max(40, Math.min(220, Number($("metro-bpm").value) || 90));
-      metro.timer = setInterval(tick, 60000 / bpm);
+      metro.nextTime = audio.ctx.currentTime + 0.05;
+      // Look-ahead scheduling: queue clicks on the audio clock so the beat
+      // never jitters with JavaScript timer delays.
+      metro.timer = setInterval(() => {
+        if (!audio.ctx) return;
+        const bpm = Math.max(40, Math.min(220, Number($("metro-bpm").value) || 90));
+        const step = 60 / bpm;
+        while (metro.nextTime < audio.ctx.currentTime + 0.12) {
+          audio.click(metro.beat % 4 === 0, metro.nextTime);
+          metro.beat++;
+          metro.nextTime += step;
+        }
+      }, 25);
     }
   }
 

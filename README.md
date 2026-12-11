@@ -2,6 +2,17 @@
 
 A complete, beginner-friendly virtual piano that runs entirely in your web browser.
 
+## Low latency & accuracy
+
+- The audio context is created with `latencyHint: "interactive"` on the **first
+  tap/keypress**, so the first note is not delayed. The top bar shows the actual
+  audio buffer latency once sound is ready.
+- All music (virtual performances, melody demos, scale demos, recording playback)
+  is scheduled on the **audio clock**, and the falling notes + key highlights are
+  driven by one animation loop reading that same clock — so sound and picture
+  cannot drift apart and browser timer throttling cannot add lag.
+- The metronome uses a look-ahead scheduler on the audio clock for a steady beat.
+
 ## What's new in the visual upgrade
 
 - Animated aurora background, glassy gradient hero header and glowing panels.
