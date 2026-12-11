@@ -1,6 +1,15 @@
 # PianoLab 🎹
 
 A complete, beginner-friendly virtual piano that runs entirely in your web browser.
+
+## What's new in the visual upgrade
+
+- Animated aurora background, glassy gradient hero header and glowing panels.
+- **Falling-note visualizer** above the keyboard: notes rain down and land on the
+  exact key, including during virtual performances.
+- Keys glow and ripple when played; the target key shows a floating note bubble.
+- Live equalizer in the header, animated buttons, and confetti when a song or
+  scale is completed.
 Play it with your computer keyboard or by clicking/tapping the keys. No installation,
 no internet connection, and no audio files required — every sound is generated live.
 

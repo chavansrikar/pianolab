@@ -449,7 +449,122 @@
     }
     state.targetMidi = midi;
     if (midi !== null && midi >= MIN_MIDI && midi <= MAX_MIDI) {
-      keyEls.get(midi).classList.add("target");
+      const el = keyEls.get(midi);
+      el.dataset.note = noteName(midi);
+      el.classList.add("target");
+    }
+  }
+
+  /* ============================================================
+     FALLING-NOTE VISUALIZER (canvas above the piano)
+     ============================================================ */
+  const visualizer = {
+    canvas: null, ctx: null, notes: [], impacts: [], started: false, fallMs: 1500,
+
+    init() {
+      if (this.started) return;
+      const c = $("falling-notes");
+      if (!c || typeof c.getContext !== "function") return;
+      this.canvas = c;
+      this.ctx = c.getContext("2d");
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      c.width = 880 * dpr;
+      c.height = 140 * dpr;
+      this.ctx.scale(dpr, dpr);
+      this.started = true;
+      this.loop();
+    },
+
+    xFor(midi) {
+      const group = Math.floor((midi - MIN_MIDI) / 12);
+      if (group >= 3) return 3 * 280 + 20;
+      const local = midi - (MIN_MIDI + group * 12);
+      if (isBlack(midi)) return group * 280 + BLACK_BOUNDARY[local] * 40;
+      let w = 0;
+      for (let n = MIN_MIDI + group * 12; n < midi; n++) if (!isBlack(n)) w++;
+      return group * 280 + (w + 0.5) * 40;
+    },
+
+    add(midi, hitAt, duration) {
+      this.init();
+      if (!this.ctx) return;
+      this.notes.push({ midi, hitAt: hitAt || Date.now() + this.fallMs, dur: duration || 0.3 });
+    },
+
+    impact(midi) {
+      this.init();
+      if (!this.ctx) return;
+      this.impacts.push({ midi, at: Date.now() });
+    },
+
+    loop() {
+      const ctx = this.ctx;
+      if (!ctx) return;
+      const now = Date.now();
+      const W = 880, H = 140, hitY = H - 14;
+      ctx.clearRect(0, 0, W, H);
+
+      ctx.strokeStyle = "rgba(255,255,255,.05)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 22; i++) {
+        ctx.beginPath(); ctx.moveTo(i * 40, 0); ctx.lineTo(i * 40, H); ctx.stroke();
+      }
+      const line = ctx.createLinearGradient(0, 0, W, 0);
+      line.addColorStop(0, "rgba(108,140,255,0)");
+      line.addColorStop(0.5, "rgba(108,140,255,.85)");
+      line.addColorStop(1, "rgba(108,140,255,0)");
+      ctx.strokeStyle = line; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, hitY); ctx.lineTo(W, hitY); ctx.stroke();
+
+      this.notes = this.notes.filter((n) => now < n.hitAt + 450);
+      for (const n of this.notes) {
+        const progress = 1 - (n.hitAt - now) / this.fallMs;
+        const y = Math.min(hitY, progress * hitY);
+        const x = this.xFor(n.midi);
+        const w = isBlack(n.midi) ? 22 : 30;
+        const hue = (((n.midi % 12) + 12) % 12) * 30;
+        ctx.save();
+        ctx.shadowColor = "hsl(" + hue + ",90%,65%)";
+        ctx.shadowBlur = 16;
+        const g = ctx.createLinearGradient(0, y - 10, 0, y + 10);
+        g.addColorStop(0, "hsla(" + hue + ",95%,78%,.95)");
+        g.addColorStop(1, "hsla(" + hue + ",85%,52%,.9)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x - w / 2, y - 9, w, 18, 6);
+        else ctx.rect(x - w / 2, y - 9, w, 18);
+        ctx.fill();
+        ctx.restore();
+        if (now >= n.hitAt) {
+          const fade = Math.max(0, 1 - (now - n.hitAt) / 450);
+          ctx.fillStyle = "hsla(" + hue + ",95%,80%," + (fade * 0.4) + ")";
+          ctx.fillRect(x - w / 2, hitY - 2, w, 4);
+        }
+      }
+
+      this.impacts = this.impacts.filter((im) => now - im.at < 520);
+      for (const im of this.impacts) {
+        const t = (now - im.at) / 520;
+        const x = this.xFor(im.midi);
+        const hue = (((im.midi % 12) + 12) % 12) * 30;
+        ctx.strokeStyle = "hsla(" + hue + ",95%,72%," + (1 - t) + ")";
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, hitY, 6 + t * 46, 0, Math.PI * 2); ctx.stroke();
+      }
+      requestAnimationFrame(() => this.loop());
+    },
+  };
+
+  function celebrate() {
+    const colors = ["#6c8cff", "#b06cff", "#4ade80", "#ff9f43", "#fb7185", "#ffd479"];
+    for (let i = 0; i < 44; i++) {
+      const bit = document.createElement("div");
+      bit.className = "confetti";
+      bit.style.left = Math.random() * 100 + "vw";
+      bit.style.background = colors[i % colors.length];
+      bit.style.animationDelay = (Math.random() * 0.5) + "s";
+      document.body.appendChild(bit);
+      setTimeout(() => { if (typeof bit.remove === "function") bit.remove(); }, 2900);
     }
   }
 
@@ -473,6 +588,7 @@
     if (before === 0) {
       audio.noteOn(midi);
       setKeyActive(midi, true);
+      visualizer.impact(midi);
       updateStatus(midi);
       if (!state.playingBack) {
         recorderNoteOn(midi);
@@ -501,6 +617,8 @@
   function updateStatus(midi) {
     $("status-text").textContent = "Playing " + noteName(midi);
     $("status-dot").classList.add("active");
+    const eq = $("equalizer");
+    if (eq) eq.classList.add("active");
     $("note-readout").textContent = "Note: " + noteName(midi);
     $("freq-readout").textContent = "Hz: " + midiToFreq(midi).toFixed(1);
   }
@@ -508,6 +626,8 @@
   function resetStatus() {
     $("status-text").textContent = "Ready — press a key to play";
     $("status-dot").classList.remove("active");
+    const eq = $("equalizer");
+    if (eq) eq.classList.remove("active");
   }
 
   function blurControls() {
@@ -706,6 +826,7 @@
         $("song-progress").style.width = "100%";
         updateSongStrip();
         showToast("Song complete! 🎉");
+        celebrate();
       } else {
         updateSongTarget();
       }
@@ -868,6 +989,7 @@
         $("scale-progress").style.width = "100%";
         [...$("scale-strip").children].forEach((c) => { c.classList.remove("current"); c.classList.add("done"); });
         showToast("Scale complete! 🎉");
+        celebrate();
       } else {
         updateScaleTarget();
       }
@@ -953,6 +1075,7 @@
         if (handle) this.handles.push(handle);
         if (ev.visual) {
           const delay = (startAt - now + ev.start) * 1000;
+          visualizer.add(ev.midi, Date.now() + delay, ev.dur);
           this.timers.push(setTimeout(() => {
             setKeyActive(ev.midi, true);
             if (ev.stepIndex !== undefined) {
@@ -992,6 +1115,7 @@
       keyEls.forEach((el) => el.classList.remove("active"));
       [...$("song-strip").children].forEach((c) => { c.classList.remove("current"); c.classList.add("done"); });
       showToast("Performance complete!");
+      celebrate();
     },
 
     stop() {
