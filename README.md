@@ -68,6 +68,53 @@ Then visit `http://localhost:8000`.
   it" to train your ear. Tracks score, streak and best streak, with three ranges.
 - **Scales:** major, natural minor, pentatonic and chromatic scales in any root.
   Practice step by step or listen to the scale played up and down.
+- **Watch & Play (YouTube):** paste any YouTube link (or type a song name and use
+  **Search YouTube**), load the video, then turn on **Follow keys**. The piano
+  lights up the exact key to press in time with the video, with a sync-offset
+  slider (−2s…+5s), transpose and video-speed controls. The guide follows the
+  built-in song chart — or a chart you create with **Tap-chart** (tap the piano
+  key for each melody note while the video plays; saved per video, exportable/
+  importable as JSON). Playback stays inside YouTube's own player; nothing is
+  downloaded or hosted. If YouTube is unreachable or embedding is disabled, the
+  offline piano is unaffected.
+- **Levels:** 🌱 Beginner hides advanced tools (recorder, metronome, charting)
+  for a calm start; 🌿 Intermediate and 🚀 Advanced unlock them. **One-finger
+  chords** turn any white key into a full chord in Free Play.
+
+## Mobile-first & low latency
+
+- The piano **fits the phone screen** — all 37 keys visible, no sideways hunting
+  (choose **Large keys (scroll)** in the bottom bar for bigger keys on small
+  phones). Touch targets are ≥48px, inputs use 16px text so iOS won't zoom, and
+  the layout respects notch/safe-area insets.
+- **Multi-touch chords** work (one finger per note), and USB/Bluetooth keyboards
+  map by *physical key position* (`e.code`), so AZERTY and other layouts keep
+  working. Browser shortcuts (Ctrl/Cmd+Alt combos) are never hijacked.
+- Audio is created with `latencyHint: "interactive"` on the first tap/key and is
+  re-resumed automatically after calls, screen-lock or tab-hide (iOS/Android).
+  The header badge shows the measured output latency in ms.
+- All playback (virtual performances, demos, recording playback, YouTube guide)
+  follows the **audio clock / video clock**, not loose timers, and the metronome
+  uses a look-ahead scheduler with anti-burst resync.
+- `prefers-reduced-motion` disables the falling-note/aurora/confetti motion.
+
+## Production / hosting
+
+- **Installable & offline:** `manifest.webmanifest` + `sw.js` (stale-while-
+  revalidate app shell). After the first load over HTTPS, PianoLab works with no
+  connection. YouTube features still need internet, by design.
+- **Live URLs:** Vercel https://piano-beta.vercel.app and GitHub Pages
+  https://chavansrikar.github.io/pianolab/
+- **One source of truth:** the project root deploys to Vercel. Run `./sync-site.sh`
+  to mirror the same files into `site/` (GitHub repo `chavansrikar/pianolab`),
+  then commit/push `site/`. `vercel.json` sets CSP (allowing only the YouTube
+  player), `nosniff`, and cache rules.
+- **Privacy:** no analytics, no tracking, no network calls in the piano itself.
+  Settings and tapped YouTube charts live only in your browser's local storage.
+- **Tests:** `node tests/harness.js` runs the simulated-DOM smoke suite
+  (keyboard, touch unlock, learning sync, virtual performance, scale demo,
+  recorder + playback, metronome, remapping, levels, piano-size modes, chords,
+  YouTube input handling).
 
 ## Customize (⚙ Settings)
 

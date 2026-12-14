@@ -113,6 +113,9 @@
     theme: "midnight",
     showNames: true,
     showLetters: true,
+    chordMode: false,
+    level: "beginner",
+    kbWidth: "fit",
     sustain: false,
     keyMap: { ...DEFAULT_KEYMAP },
     activeSources: new Map(), // source id -> midi
@@ -133,6 +136,9 @@
       if (["midnight", "light", "candy", "forest"].includes(saved.theme)) state.theme = saved.theme;
       if (typeof saved.showNames === "boolean") state.showNames = saved.showNames;
       if (typeof saved.showLetters === "boolean") state.showLetters = saved.showLetters;
+      if (["beginner", "intermediate", "advanced"].includes(saved.level)) state.level = saved.level;
+      if (saved.kbWidth === "zoom" || saved.kbWidth === "fit") state.kbWidth = saved.kbWidth;
+      if (typeof saved.chordMode === "boolean") state.chordMode = saved.chordMode;
       if (saved.keyMap && typeof saved.keyMap === "object") {
         const clean = {};
         for (const [k, v] of Object.entries(saved.keyMap)) {
@@ -154,6 +160,9 @@
         theme: state.theme,
         showNames: state.showNames,
         showLetters: state.showLetters,
+        chordMode: state.chordMode,
+        level: state.level,
+        kbWidth: state.kbWidth,
         keyMap: state.keyMap,
       }));
     } catch (_) { /* storage may be unavailable — app still works */ }
@@ -177,13 +186,16 @@
 
     init() {
       if (this.ctx) {
-        if (this.ctx.state === "suspended") this.ctx.resume();
+        if (this.ctx.state !== "running") {
+          try { const p = this.ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+        }
         return;
       }
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) { showToast("Audio is not supported in this browser"); return; }
       // Ask the browser for its smallest possible audio buffer.
-      this.ctx = new AC({ latencyHint: "interactive" });
+      try { this.ctx = new AC({ latencyHint: "interactive" }); }
+      catch (_) { this.ctx = new AC(); }
 
       this.master = this.ctx.createGain();
       this.master.gain.value = state.volume;
@@ -374,18 +386,30 @@
   // context on the very first touch/click/key so the first note is not late.
   let audioUnlocked = false;
   function unlockAudio() {
-    if (audioUnlocked) return;
-    audioUnlocked = true;
+    if (audioUnlocked && audio.ctx && audio.ctx.state === "running") return;
     audio.init();
+    if (audio.ctx && audio.ctx.state === "running") audioUnlocked = true;
+    refreshLatencyChip();
+    setTimeout(refreshLatencyChip, 80);
+  }
+  function refreshLatencyChip() {
     const chip = $("chip-latency");
-    if (chip) {
-      const ms = Math.round((audio.ctx && audio.ctx.baseLatency ? audio.ctx.baseLatency : 0) * 1000);
-      chip.textContent = "⚡ " + (ms ? ms + "ms audio" : "Audio ready");
+    if (!chip || !audio.ctx) return;
+    if (audio.ctx.state === "running") {
+      audioUnlocked = true;
+      const total = Math.round(((audio.ctx.baseLatency || 0) + (audio.ctx.outputLatency || 0)) * 1000);
+      chip.textContent = "⚡ " + (total ? total + "ms audio" : "Audio ready");
+    } else {
+      chip.textContent = "⚡ Tap to enable sound";
     }
   }
   document.addEventListener("pointerdown", unlockAudio, true);
   document.addEventListener("touchstart", unlockAudio, true);
   document.addEventListener("keydown", unlockAudio, true);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) unlockAudio(); });
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("pageshow", unlockAudio);
+  }
 
   /* ============================================================
      DOM references
@@ -415,7 +439,6 @@
 
       const group = document.createElement("div");
       group.className = "octave" + (whiteCount < 7 ? " partial" : "");
-      group.style.flexBasis = (whiteCount * 40) + "px";
 
       let whiteIndex = 0;
       for (let n = groupStart; n <= groupEnd; n++) {
@@ -425,6 +448,10 @@
         el.className = "key " + (black ? "black" : "white");
         el.dataset.midi = String(n);
         el.title = noteName(n);
+        if (typeof el.setAttribute === "function") {
+          el.setAttribute("role", "button");
+          el.setAttribute("aria-label", noteName(n));
+        }
         if (black) {
           el.style.left = (BLACK_BOUNDARY[pc] * whitePct - blackPct / 2) + "%";
           el.style.width = blackPct + "%";
@@ -481,15 +508,20 @@
   // cannot drift apart, even if timers are throttled by the browser.
   const audioNow = () => audio.ctx ? audio.ctx.currentTime : performance.now() / 1000;
 
+  const REDUCED_MOTION = typeof window !== "undefined" && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   const visualizer = {
     canvas: null, ctx: null, notes: [], impacts: [], started: false, fallSec: 1.5,
 
     init() {
       if (this.started) return;
+      if (REDUCED_MOTION) return; // stay still: no falling-note animation
       const c = $("falling-notes");
       if (!c || typeof c.getContext !== "function") return;
       this.canvas = c;
       this.ctx = c.getContext("2d");
+      if (!this.ctx) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       c.width = 880 * dpr;
       c.height = 140 * dpr;
@@ -511,6 +543,7 @@
     add(midi, hitAt, duration) {
       this.init();
       if (!this.ctx) return;
+      if (this.notes.length > 220) this.notes.splice(0, this.notes.length - 220);
       this.notes.push({ midi, hitAt: hitAt === undefined ? audioNow() + this.fallSec : hitAt, dur: duration || 0.3 });
     },
 
@@ -616,6 +649,15 @@
       if (!state.playingBack) {
         recorderNoteOn(midi);
         if (state.mode === "learn") handleLearnInput(midi);
+        ytOnPress(midi);
+        // One-finger chords: white key -> major triad, scheduled on the audio clock.
+        if (state.chordMode && !isBlack(midi) && audio.ctx) {
+          [4, 7].forEach((off) => {
+            const h = audio.scheduleNote(midi + off, audio.ctx.currentTime, 1.4, 0.6);
+            if (h) { setKeyActive(midi + off, true); visualizer.impact(midi + off); }
+            setTimeout(() => setKeyActive(midi + off, false), 950);
+          });
+        }
       }
     }
   }
@@ -667,6 +709,23 @@
     el.className = "played-echo " + (ok ? "good" : "bad");
   }
 
+  function setProgress(id, pct) {
+    const fill = $(id);
+    if (!fill) return;
+    fill.style.width = pct + "%";
+    const bar = fill.parentElement;
+    if (bar && typeof bar.setAttribute === "function") bar.setAttribute("aria-valuenow", String(Math.round(pct)));
+  }
+
+  // Play a short isolated hint tone without touching the shared voice map,
+  // so it can never cut off a note the user is holding.
+  function playHint(midi, seconds = 0.5) {
+    audio.init();
+    if (!audio.ctx) return;
+    audio.scheduleNote(midi, audio.ctx.currentTime + 0.02, seconds, 0.9);
+    visualizer.impact(midi);
+  }
+
   function clearEcho(which) {
     const el = $(which + "-echo");
     if (el) { el.textContent = "Last key: —"; el.className = "played-echo"; }
@@ -691,9 +750,27 @@
     chip.classList.add("live");
   }
 
+  // Map by physical position (e.code) so AZERTY/BT keyboards and shifted
+  // punctuation keep working; fall back to e.key for exotic devices.
+  function logicalKey(e) {
+    const code = e && e.code ? e.code : "";
+    let m = /^Key([A-Z])$/.exec(code);
+    if (m) return m[1].toLowerCase();
+    m = /^Digit(\d)$/.exec(code);
+    if (m) return m[1];
+    const punct = {
+      Semicolon: ";", Quote: "'", BracketLeft: "[", BracketRight: "]",
+      Backslash: "\\", Comma: ",", Period: ".", Slash: "/", Minus: "-", Equal: "=",
+    };
+    if (punct[code]) return punct[code];
+    if (code === "Space") return " ";
+    return e && e.key ? e.key.toLowerCase() : "";
+  }
+
   function onKeyDown(e) {
-    const pressedKey = e.key.toLowerCase();
+    const pressedKey = logicalKey(e);
     markKeyDetected(pressedKey);
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // never hijack browser shortcuts
     if (state.remapTarget !== null) {
       e.preventDefault();
       if (IGNORE_KEYS.includes(pressedKey)) return;
@@ -720,7 +797,7 @@
   }
 
   function onKeyUp(e) {
-    const key = e.key.toLowerCase();
+    const key = logicalKey(e);
     if (key === " ") { setSustain(false); return; }
     release("kb:" + key);
   }
@@ -731,45 +808,57 @@
     const btn = $("sustain-btn");
     btn.classList.toggle("on", on);
     btn.innerHTML = on ? 'On <kbd>Space</kbd>' : 'Off <kbd>Space</kbd>';
+    if (typeof btn.setAttribute === "function") btn.setAttribute("aria-pressed", on ? "true" : "false");
   }
 
-  /* ---------------- pointer / touch ---------------- */
-  let pointerMidi = null;
-  let pointerActive = false;
+  /* ---------------- pointer / touch (multi-touch chords supported) ---------------- */
+  const pointerNotes = new Map(); // pointerId -> midi
+
+  function midiAtPoint(clientX, clientY) {
+    const el = document.elementFromPoint ? document.elementFromPoint(clientX, clientY) : null;
+    const key = el && el.closest ? el.closest(".key") : null;
+    return key ? Number(key.dataset.midi) : null;
+  }
 
   kb.addEventListener("pointerdown", (e) => {
-    const el = e.target.closest(".key");
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const el = e.target.closest ? e.target.closest(".key") : null;
     if (!el) return;
     audio.init();
     if (document.activeElement && IGNORE_TAGS.includes(document.activeElement.tagName)) {
       document.activeElement.blur();
     }
-    pointerActive = true;
-    pointerMidi = Number(el.dataset.midi);
+    const midi = Number(el.dataset.midi);
+    pointerNotes.set(e.pointerId, midi);
     try { kb.setPointerCapture(e.pointerId); } catch (_) {}
-    press("pointer", pointerMidi);
+    press("ptr:" + e.pointerId, midi);
   });
 
   kb.addEventListener("pointermove", (e) => {
-    if (!pointerActive) return;
-    const el = document.elementFromPoint(e.clientX, e.clientY);
-    const key = el && el.closest ? el.closest(".key") : null;
-    const midi = key ? Number(key.dataset.midi) : null;
-    if (midi !== pointerMidi) {
-      release("pointer");
-      pointerMidi = midi;
-      if (midi !== null) press("pointer", midi);
+    if (!pointerNotes.has(e.pointerId)) return;
+    const src = "ptr:" + e.pointerId;
+    const current = pointerNotes.get(e.pointerId);
+    const steps = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [e];
+    for (const step of steps.length ? steps : [e]) {
+      const midi = midiAtPoint(step.clientX, step.clientY);
+      if (midi !== current) {
+        release(src);
+        pointerNotes.set(e.pointerId, midi);
+        if (midi !== null) press(src, midi);
+        break;
+      }
     }
   });
 
-  function endPointer() {
-    if (!pointerActive) return;
-    pointerActive = false;
-    release("pointer");
-    pointerMidi = null;
+  function endPointer(e) {
+    if (!e || !pointerNotes.has(e.pointerId)) return;
+    pointerNotes.delete(e.pointerId);
+    release("ptr:" + e.pointerId);
   }
+  kb.addEventListener("lostpointercapture", endPointer);
   window.addEventListener("pointerup", endPointer);
   window.addEventListener("pointercancel", endPointer);
+  kb.addEventListener("contextmenu", (e) => e.preventDefault());
   window.addEventListener("blur", () => { releaseAll(); setSustain(false); });
 
   /* ============================================================
@@ -828,7 +917,7 @@
     $("song-target").textContent = noteName(step.midi);
     $("song-count").textContent = `Note ${songState.index + 1} of ${songState.steps.length}`;
     $("song-count").className = "target-sub";
-    $("song-progress").style.width = (songState.index / songState.steps.length * 100) + "%";
+    setProgress("song-progress", songState.index / songState.steps.length * 100);
     updateKeyHint("song", step.midi, true);
     updateSongStrip();
   }
@@ -846,7 +935,7 @@
         $("song-target").textContent = "🎉";
         $("song-count").textContent = "Song complete! Nice work.";
         $("song-count").className = "target-sub good";
-        $("song-progress").style.width = "100%";
+        setProgress("song-progress", 100);
         updateSongStrip();
         showToast("Song complete! 🎉");
         celebrate();
@@ -867,7 +956,7 @@
     $("song-target").textContent = "—";
     $("song-count").textContent = "Press “Start learning”";
     $("song-count").className = "target-sub";
-    $("song-progress").style.width = "0%";
+    setProgress("song-progress", 0);
     clearEcho("song");
     updateSongStrip();
   }
@@ -887,7 +976,7 @@
     $("virtual-now").textContent = "—";
     $("song-count").textContent = "Listening…";
     $("song-count").className = "target-sub";
-    $("song-progress").style.width = "0%";
+    setProgress("song-progress", 0);
     virt.play(events, { totalSec, stepCount, mode: "demo" });
   }
 
@@ -909,7 +998,8 @@
     clearEcho("practice");
     updateKeyHint("practice", practiceState.midi, !ear);
     if (ear) {
-      setTimeout(() => { audio.noteOn(practiceState.midi); setTimeout(() => audio.noteOff(practiceState.midi), 700); }, 180);
+      const heard = practiceState.midi;
+      setTimeout(() => playHint(heard, 0.7), 180);
     }
   }
 
@@ -976,7 +1066,7 @@
     $("scale-target").textContent = noteName(midi);
     $("scale-count").textContent = `Note ${scaleState.index + 1} of ${scaleState.notes.length}`;
     $("scale-count").className = "target-sub";
-    $("scale-progress").style.width = (scaleState.index / scaleState.notes.length * 100) + "%";
+    setProgress("scale-progress", scaleState.index / scaleState.notes.length * 100);
     updateKeyHint("scale", midi, true);
     [...$("scale-strip").children].forEach((chip, i) => {
       chip.classList.toggle("done", i < scaleState.index);
@@ -1009,7 +1099,7 @@
         $("scale-target").textContent = "🎉";
         $("scale-count").textContent = "Scale complete! Beautiful.";
         $("scale-count").className = "target-sub good";
-        $("scale-progress").style.width = "100%";
+        setProgress("scale-progress", 100);
         [...$("scale-strip").children].forEach((c) => { c.classList.remove("current"); c.classList.add("done"); });
         showToast("Scale complete! 🎉");
         celebrate();
@@ -1058,6 +1148,7 @@
     audio.stopAll();
     keyEls.forEach((el) => el.classList.remove("active"));
     virt.stop();
+    ytGuideStop();
     $("virtual-banner").classList.add("hidden");
   }
 
@@ -1067,6 +1158,7 @@
     if (sub === "songs") handleSongInput(midi);
     else if (sub === "notes") handlePracticeInput(midi);
     else if (sub === "scales") handleScaleInput(midi);
+    // "watch" is handled by ytOnPress (echo + chart recording).
   }
 
   /* ============================================================
@@ -1126,12 +1218,12 @@
               $("scale-target").textContent = noteName(ev.midi);
               $("scale-count").textContent = "Note " + (ev.stepIndex + 1) + " of " + count;
               $("scale-count").className = "target-sub";
-              $("scale-progress").style.width = ((ev.stepIndex + 1) / count * 100) + "%";
+              setProgress("scale-progress", (ev.stepIndex + 1) / count * 100);
               [...$("scale-strip").children].forEach((c, i) => c.classList.toggle("current", i === ev.stepIndex));
             } else {
               $("song-count").textContent = "Note " + (ev.stepIndex + 1) + " of " + count;
               $("song-count").className = "target-sub";
-              $("song-progress").style.width = ((ev.stepIndex + 1) / count * 100) + "%";
+              setProgress("song-progress", (ev.stepIndex + 1) / count * 100);
               [...$("song-strip").children].forEach((c, i) => c.classList.toggle("current", i === ev.stepIndex));
             }
           }
@@ -1238,7 +1330,7 @@
     $("virtual-now").textContent = "—";
     $("song-count").textContent = "Performing…";
     $("song-count").className = "target-sub";
-    $("song-progress").style.width = "0%";
+    setProgress("song-progress", 0);
     virt.play(events, { totalSec, stepCount, mode: "virtual" });
     showToast("Virtual performance started — enjoy the show!");
   }
@@ -1258,6 +1350,293 @@
     $("virtual-now").textContent = "—";
     virt.play(backing, { totalSec, mode: "playalong" });
     showToast("Backing track on — play the glowing notes!");
+  }
+
+  /* ============================================================
+     YOUTUBE — WATCH & PLAY (key guide synced to the video)
+     ============================================================ */
+  const SONG_BPM = { twinkle: 100, mary: 120, ode: 108, jingle: 120 };
+  const YT_STORE_KEY = "pianolab.yt.v1";
+  const yt = {
+    player: null, videoId: null, guide: false, raf: null, lastT: -1,
+    offset: 0, transpose: 0, rate: 1, chartRec: false,
+    recordedChart: null, expectedMidi: null, expectedIdx: -1, apiPromise: null,
+  };
+
+  function ytStatus(msg) { const el = $("yt-status"); if (el) el.textContent = msg; }
+
+  function parseYouTubeId(input) {
+    const s = String(input || "").trim();
+    if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+    const m = /(?:youtube\.com\/(?:watch\?[^#]*v=|embed\/|shorts\/|live\/|v\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/.exec(s);
+    return m ? m[1] : null;
+  }
+
+  function ytStoreLoad(videoId) {
+    try {
+      const all = JSON.parse(localStorage.getItem(YT_STORE_KEY) || "{}");
+      return all[videoId] || null;
+    } catch (_) { return null; }
+  }
+
+  function ytStoreSave() {
+    if (!yt.videoId) return;
+    try {
+      const all = JSON.parse(localStorage.getItem(YT_STORE_KEY) || "{}");
+      all[yt.videoId] = { offset: yt.offset, transpose: yt.transpose, chart: yt.recordedChart };
+      localStorage.setItem(YT_STORE_KEY, JSON.stringify(all));
+    } catch (_) { /* storage unavailable */ }
+  }
+
+  function loadYouTubeApi() {
+    if (typeof window !== "undefined" && window.YT && window.YT.Player) return Promise.resolve(window.YT);
+    if (yt.apiPromise) return yt.apiPromise;
+    yt.apiPromise = new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => { if (!settled) { settled = true; reject(new Error("timeout")); } }, 9000);
+      const prev = typeof window !== "undefined" ? window.onYouTubeIframeAPIReady : null;
+      if (typeof window !== "undefined") {
+        window.onYouTubeIframeAPIReady = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (typeof prev === "function") prev();
+          resolve(window.YT);
+        };
+        const tag = document.createElement("script");
+        tag.src = "https://www.youtube.com/iframe_api";
+        if (document.body && document.body.appendChild) document.body.appendChild(tag);
+        else if (document.head && document.head.appendChild) document.head.appendChild(tag);
+      }
+    });
+    return yt.apiPromise;
+  }
+
+  function buildYtEvents() {
+    if (yt.recordedChart && yt.recordedChart.length) {
+      return yt.recordedChart
+        .filter((e) => e && Number.isFinite(e.t) && Number.isInteger(e.midi))
+        .map((e) => ({ t: e.t, midi: e.midi, dur: e.dur || 0.4 }))
+        .sort((a, b) => a.t - b.t);
+    }
+    const key = $("yt-chart") ? $("yt-chart").value : "twinkle";
+    const steps = parseSong(key);
+    const beatSec = 60 / (SONG_BPM[key] || 100);
+    let t = 0;
+    return steps.map((s) => {
+      const ev = { t, midi: s.midi, dur: s.beats * beatSec * 0.9 };
+      t += s.beats * beatSec;
+      return ev;
+    });
+  }
+
+  function ytGuideStop() {
+    if (yt.raf !== null) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(yt.raf);
+      clearTimeout(yt.raf);
+      yt.raf = null;
+    }
+    yt.guide = false;
+    const btn = $("yt-guide-btn");
+    if (btn) { btn.classList.remove("on"); btn.textContent = "Follow keys: Off"; if (typeof btn.setAttribute === "function") btn.setAttribute("aria-pressed", "false"); }
+    if (yt.expectedMidi !== null && state.targetMidi === yt.expectedMidi) setTarget(null);
+    yt.expectedMidi = null;
+    yt.expectedIdx = -1;
+  }
+
+  function ytTick() {
+    if (!yt.guide) return;
+    yt.raf = null;
+    const player = yt.player;
+    if (player && typeof player.getCurrentTime === "function") {
+      let t = 0;
+      try { t = player.getCurrentTime() || 0; } catch (_) { t = 0; }
+      if (yt.lastT >= 0 && Math.abs(t - yt.lastT) > 0.6) yt.expectedIdx = -1; // seeked
+      yt.lastT = t;
+      const sec = t - yt.offset;
+      const events = buildYtEvents();
+      let idx = -1;
+      for (let i = 0; i < events.length; i++) {
+        if (events[i].t >= sec - 0.08) { idx = i; break; }
+      }
+      if (idx !== yt.expectedIdx) {
+        yt.expectedIdx = idx;
+        if (idx >= 0) {
+          const expected = events[idx].midi + yt.transpose;
+          yt.expectedMidi = expected;
+          setTarget(expected);
+          $("yt-target").textContent = noteName(expected);
+          $("yt-count").textContent = `Note ${idx + 1} of ${events.length} • video ${formatTime(t)}`;
+          updateKeyHint("yt", expected, true);
+          setProgress("yt-progress", events.length ? (idx / events.length) * 100 : 0);
+        } else if (events.length && sec > events[events.length - 1].t) {
+          yt.expectedMidi = null;
+          setTarget(null);
+          $("yt-target").textContent = "🎉";
+          $("yt-count").textContent = "End of the guide — rewind the video or adjust the offset to match the recording.";
+          updateKeyHint("yt", null, false);
+          setProgress("yt-progress", 100);
+        }
+      }
+    }
+    if (typeof requestAnimationFrame === "function") yt.raf = requestAnimationFrame(ytTick);
+    else yt.raf = setTimeout(ytTick, 80);
+  }
+
+  function ytOnPress(midi) {
+    if (yt.chartRec && yt.player && yt.videoId && typeof yt.player.getCurrentTime === "function") {
+      let t = 0;
+      try { t = yt.player.getCurrentTime() || 0; } catch (_) {}
+      yt.recordedChart = yt.recordedChart || [];
+      yt.recordedChart.push({ t: Math.round(t * 100) / 100, midi, dur: 0.4 });
+      ytStoreSave();
+      ytStatus("Chart recording… " + yt.recordedChart.length + " notes tapped at the video's timing. These are now the guide.");
+    }
+    if (yt.guide) echoPlayed("yt", midi, yt.expectedMidi !== null && midi === yt.expectedMidi, yt.expectedMidi === null ? undefined : yt.expectedMidi);
+  }
+
+  function ytCreatePlayer(videoId) {
+    $("yt-player-wrap").classList.remove("hidden");
+    const holder = $("yt-holder");
+    holder.innerHTML = "";
+    const mount = document.createElement("div");
+    mount.id = "yt-player-mount";
+    holder.appendChild(mount);
+    yt.player = new window.YT.Player(mount, {
+      width: "100%", height: "100%", videoId,
+      playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
+      events: {
+        onReady: () => {
+          try { yt.player.setPlaybackRate(yt.rate); } catch (_) {}
+          ytStatus("Video ready. Press Play video, then turn on Follow keys and play the glowing note.");
+        },
+        onError: (e) => {
+          const code = e && e.data;
+          ytStatus(code === 100 ? "That video was not found. Check the link and try again."
+            : "YouTube refused to play this video here (code " + code + "). The owner may have disabled embedding — try another video.");
+        },
+        onStateChange: (e) => {
+          const btn = $("yt-play-btn");
+          const playing = window.YT && e.data === window.YT.PlayerState.PLAYING;
+          if (btn) btn.textContent = playing ? "⏸ Pause video" : "▶ Play video";
+        },
+      },
+    });
+  }
+
+  function ytLoadFromInput() {
+    blurControls();
+    const input = $("yt-url");
+    const raw = input ? input.value.trim() : "";
+    const id = parseYouTubeId(raw);
+    if (!id) {
+      ytStatus("That looks like a song name, not a link. Tap “Search YouTube”, open the tutorial you like, then paste its link here.");
+      return;
+    }
+    yt.videoId = id;
+    ytGuideStop();
+    const saved = ytStoreLoad(id);
+    yt.offset = saved && Number.isFinite(saved.offset) ? saved.offset : 0;
+    yt.transpose = saved && Number.isInteger(saved.transpose) ? saved.transpose : 0;
+    yt.recordedChart = saved && Array.isArray(saved.chart) ? saved.chart : null;
+    if ($("yt-offset")) $("yt-offset").value = String(yt.offset);
+    if ($("yt-offset-val")) $("yt-offset-val").textContent = yt.offset.toFixed(2) + "s";
+    if ($("yt-transpose")) $("yt-transpose").value = String(yt.transpose);
+    ytStatus("Loading video…");
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      ytStatus("You're offline right now, so YouTube can't load. The built-in piano below still works fully.");
+      return;
+    }
+    loadYouTubeApi().then(() => {
+      if (yt.player && typeof yt.player.loadVideoById === "function") {
+        $("yt-player-wrap").classList.remove("hidden");
+        try { yt.player.loadVideoById(id); } catch (_) { ytCreatePlayer(id); }
+      } else {
+        ytCreatePlayer(id);
+      }
+    }).catch(() => {
+      ytStatus("Couldn't reach YouTube. Check your connection and try again — the offline piano is unaffected.");
+    });
+  }
+
+  function wireYouTube() {
+    const guarded = (id, ev, fn) => { const el = $(id); if (el) el.addEventListener(ev, fn); };
+    guarded("yt-load", "click", ytLoadFromInput);
+    guarded("yt-search", "click", () => {
+      const raw = ($("yt-url") && $("yt-url").value.trim()) || "piano tutorial";
+      const url = "https://www.youtube.com/results?search_query=" + encodeURIComponent(raw + " piano tutorial");
+      if (typeof window !== "undefined" && typeof window.open === "function") window.open(url, "_blank");
+      ytStatus("Opened YouTube search in a new tab. Open a tutorial, tap your browser's address bar, copy the link, and paste it above.");
+    });
+    guarded("yt-offset", "input", (e) => {
+      yt.offset = parseFloat(e.target.value) || 0;
+      if ($("yt-offset-val")) $("yt-offset-val").textContent = yt.offset.toFixed(2) + "s";
+      yt.expectedIdx = -1;
+      ytStoreSave();
+    });
+    guarded("yt-transpose", "change", (e) => {
+      yt.transpose = parseInt(e.target.value, 10) || 0;
+      yt.expectedIdx = -1;
+      ytStoreSave();
+    });
+    guarded("yt-rate", "change", (e) => {
+      yt.rate = parseFloat(e.target.value) || 1;
+      if (yt.player && typeof yt.player.setPlaybackRate === "function") {
+        try { yt.player.setPlaybackRate(yt.rate); } catch (_) {}
+      }
+    });
+    guarded("yt-chart", "change", () => { yt.expectedIdx = -1; });
+    guarded("yt-guide-btn", "click", (e) => {
+      if (!yt.player) { ytStatus("Load a video first, then turn on Follow keys."); return; }
+      yt.guide = !yt.guide;
+      e.currentTarget.classList.toggle("on", yt.guide);
+      e.currentTarget.textContent = yt.guide ? "Follow keys: On" : "Follow keys: Off";
+      if (typeof e.currentTarget.setAttribute === "function") e.currentTarget.setAttribute("aria-pressed", yt.guide ? "true" : "false");
+      yt.expectedIdx = -1;
+      yt.lastT = -1;
+      if (yt.guide) ytTick();
+      else ytGuideStop();
+    });
+    guarded("yt-play-btn", "click", () => {
+      if (!yt.player || typeof yt.player.getPlayerState !== "function") { ytStatus("Load a video first."); return; }
+      try {
+        const stateNum = yt.player.getPlayerState();
+        if (window.YT && stateNum === window.YT.PlayerState.PLAYING) yt.player.pauseVideo();
+        else yt.player.playVideo();
+      } catch (_) {}
+    });
+    guarded("yt-chart-rec", "click", (e) => {
+      yt.chartRec = !yt.chartRec;
+      e.currentTarget.classList.toggle("on", yt.chartRec);
+      e.currentTarget.textContent = yt.chartRec ? "● Tap-chart: On" : "● Tap-chart: Off";
+      if (typeof e.currentTarget.setAttribute === "function") e.currentTarget.setAttribute("aria-pressed", yt.chartRec ? "true" : "false");
+      if (yt.chartRec) ytStatus("Tap-chart on: play the video and tap the piano key for each melody note. Your taps become the guide timing.");
+    });
+    guarded("yt-chart-clear", "click", () => {
+      yt.recordedChart = null;
+      yt.expectedIdx = -1;
+      ytStoreSave();
+      ytStatus("Your tapped chart was cleared. The guide now follows the built-in song chart again.");
+    });
+    guarded("yt-chart-export", "click", () => {
+      if (!yt.recordedChart || !yt.recordedChart.length) { ytStatus("Tap a chart first (Tap-chart), then export it."); return; }
+      downloadBlob(new Blob([JSON.stringify({ videoId: yt.videoId, offset: yt.offset, transpose: yt.transpose, events: yt.recordedChart }, null, 2)], { type: "application/json" }), "pianolab-chart-" + (yt.videoId || "video") + ".json");
+    });
+    guarded("yt-chart-import", "change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file || typeof file.text !== "function") return;
+      file.text().then((text) => {
+        try {
+          const data = JSON.parse(text);
+          const events = Array.isArray(data) ? data : data.events;
+          if (!Array.isArray(events)) throw new Error("bad chart");
+          yt.recordedChart = events.filter((ev) => ev && Number.isFinite(ev.t) && Number.isInteger(ev.midi));
+          yt.expectedIdx = -1;
+          ytStoreSave();
+          ytStatus("Imported " + yt.recordedChart.length + " chart notes.");
+        } catch (_) { ytStatus("That file isn't a PianoLab chart JSON."); }
+      }).catch(() => ytStatus("Couldn't read that file."));
+    });
   }
 
   /* ============================================================
@@ -1283,13 +1662,60 @@
     if (!recorder.recording) return;
     const note = recorder.open.get(midi);
     if (note) {
-      note.dur = Math.max(80, performance.now() - recorder.start - note.t);
+      note.dur = Math.max(30, performance.now() - recorder.start - note.t);
       recorder.open.delete(midi);
     }
   }
 
   function updateRecStatus() {
     $("rec-status").textContent = recorder.notes.length + " notes";
+  }
+
+  function downloadBlob(blob, name) {
+    try {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      if (document.body && document.body.appendChild) document.body.appendChild(a);
+      a.click();
+      if (a.remove) a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 2500);
+    } catch (_) { showToast("Download is not supported here"); }
+  }
+
+  function vlq(n) {
+    const bytes = [n & 0x7f];
+    n >>= 7;
+    while (n > 0) { bytes.unshift((n & 0x7f) | 0x80); n >>= 7; }
+    return bytes;
+  }
+
+  // Standard MIDI File (format 0) built from the recorder, 480 ticks per beat at 500ms/beat.
+  function exportMidi() {
+    if (!recorder.notes.length) { showToast("Record some notes first"); return; }
+    const TPQ = 480, msToTick = (TPQ / 500);
+    const events = [];
+    recorder.notes.forEach((n) => {
+      const on = Math.round(n.t * msToTick);
+      const off = on + Math.max(24, Math.round(n.dur * msToTick));
+      events.push({ tick: on, bytes: [0x90, n.midi & 0x7f, 96] });
+      events.push({ tick: off, bytes: [0x80, n.midi & 0x7f, 0] });
+    });
+    events.sort((a, b) => (a.tick - b.tick) || (a.bytes[0] - b.bytes[0]));
+    const track = [];
+    track.push(0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20); // tempo 500000 us
+    let last = 0;
+    for (const ev of events) {
+      track.push(...vlq(Math.max(0, ev.tick - last)), ...ev.bytes);
+      last = ev.tick;
+    }
+    track.push(0x00, 0xff, 0x2f, 0x00);
+    const header = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, (TPQ >> 8) & 0xff, TPQ & 0xff];
+    const chunkLen = track.length;
+    const trackHead = [0x4d, 0x54, 0x72, 0x6b, (chunkLen >> 24) & 0xff, (chunkLen >> 16) & 0xff, (chunkLen >> 8) & 0xff, chunkLen & 0xff];
+    downloadBlob(new Blob([new Uint8Array([...header, ...trackHead, ...track])], { type: "audio/midi" }), "pianolab-recording.mid");
+    showToast("MIDI downloaded — open it in any DAW");
   }
 
   function toggleRecording() {
@@ -1307,11 +1733,16 @@
       updateRecStatus();
       showToast("Recording started — play some notes!");
     } else {
+      // Finalize any notes still held so playback/export lengths are honest.
+      const endT = performance.now() - recorder.start;
+      for (const note of recorder.open.values()) note.dur = Math.max(30, endT - note.t);
+      recorder.open.clear();
       recorder.recording = false;
       $("rec-btn").classList.remove("on");
       $("rec-btn").textContent = "● Record";
       $("rec-stop").disabled = true;
       $("rec-play").disabled = recorder.notes.length === 0;
+      $("rec-midi").disabled = recorder.notes.length === 0;
       showToast("Recording saved: " + recorder.notes.length + " notes");
     }
   }
@@ -1361,8 +1792,10 @@
     const btn = $("metro-btn");
     btn.classList.toggle("on", metro.on);
     btn.textContent = metro.on ? "On" : "Off";
+    if (typeof btn.setAttribute === "function") btn.setAttribute("aria-pressed", metro.on ? "true" : "false");
     if (metro.timer) { clearInterval(metro.timer); metro.timer = null; }
     if (metro.on) {
+      if (!audio.ctx) { metro.on = false; btn.classList.remove("on"); btn.textContent = "Off"; return; }
       metro.beat = 0;
       metro.nextTime = audio.ctx.currentTime + 0.05;
       // Look-ahead scheduling: queue clicks on the audio clock so the beat
@@ -1371,6 +1804,8 @@
         if (!audio.ctx) return;
         const bpm = Math.max(40, Math.min(220, Number($("metro-bpm").value) || 90));
         const step = 60 / bpm;
+        // Anti-burst: if the tab was throttled, resync instead of firing a pile of late clicks.
+        if (metro.nextTime < audio.ctx.currentTime + 0.02) metro.nextTime = audio.ctx.currentTime + 0.02;
         while (metro.nextTime < audio.ctx.currentTime + 0.12) {
           audio.click(metro.beat % 4 === 0, metro.nextTime);
           metro.beat++;
@@ -1385,6 +1820,8 @@
      ============================================================ */
   function applySettings() {
     document.body.dataset.theme = state.theme;
+    document.body.dataset.level = state.level;
+    document.body.classList.toggle("keyboard-zoom", state.kbWidth === "zoom");
     audio.setVolume(state.volume);
     audio.setReverb(state.reverb);
     const oct = (state.octaveShift > 0 ? "+" : "") + state.octaveShift;
@@ -1403,6 +1840,14 @@
     $("set-release-val").textContent = Math.round(state.releaseMul * 100) + "%";
     setChecked("show-names", state.showNames); setChecked("set-names", state.showNames);
     setChecked("show-letters", state.showLetters); setChecked("set-letters", state.showLetters);
+    setVal("level-select", state.level);
+    setVal("kb-width", state.kbWidth);
+    const chordBtn = $("chord-btn");
+    if (chordBtn) {
+      chordBtn.classList.toggle("on", state.chordMode);
+      chordBtn.textContent = state.chordMode ? "On" : "Off";
+      if (typeof chordBtn.setAttribute === "function") chordBtn.setAttribute("aria-pressed", state.chordMode ? "true" : "false");
+    }
     refreshLabels();
     renderKeymap();
   }
@@ -1468,6 +1913,7 @@
   function wire() {
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("keyup", onKeyUp);
+    wireYouTube();
 
     // mode tabs
     document.querySelectorAll(".mode-tab").forEach((tab) => {
@@ -1497,14 +1943,30 @@
     // learn tabs
     document.querySelectorAll(".learn-tab").forEach((tab) => {
       tab.addEventListener("click", () => {
-        document.querySelectorAll(".learn-tab").forEach((t) => t.classList.remove("active"));
+        document.querySelectorAll(".learn-tab").forEach((t) => {
+          t.classList.remove("active");
+          if (typeof t.setAttribute === "function") t.setAttribute("aria-selected", "false");
+        });
         tab.classList.add("active");
-        ["songs", "notes", "scales"].forEach((name) => {
+        if (typeof tab.setAttribute === "function") tab.setAttribute("aria-selected", "true");
+        ["songs", "notes", "scales", "watch"].forEach((name) => {
           $("learn-" + name).classList.toggle("hidden", tab.dataset.learn !== name);
         });
         stopLearningDemos();
         if (tab.dataset.learn === "notes" && practiceState.midi === null) newPracticeNote();
       });
+    });
+
+    $("level-select").addEventListener("change", (e) => {
+      state.level = e.target.value;
+      document.body.dataset.level = state.level;
+      saveSettings();
+      showToast(state.level === "beginner" ? "Beginner mode: focus on the basics" : "Level: " + state.level);
+    });
+    $("kb-width").addEventListener("change", (e) => {
+      state.kbWidth = e.target.value;
+      document.body.classList.toggle("keyboard-zoom", state.kbWidth === "zoom");
+      saveSettings();
     });
 
     // free controls
@@ -1523,7 +1985,16 @@
     $("oct-down").addEventListener("click", () => shiftOctave(-1));
     $("oct-up").addEventListener("click", () => shiftOctave(1));
     $("sustain-btn").addEventListener("click", () => setSustain(!state.sustain));
+    $("chord-btn").addEventListener("click", (e) => {
+      state.chordMode = !state.chordMode;
+      e.currentTarget.classList.toggle("on", state.chordMode);
+      e.currentTarget.textContent = state.chordMode ? "On" : "Off";
+      if (typeof e.currentTarget.setAttribute === "function") e.currentTarget.setAttribute("aria-pressed", state.chordMode ? "true" : "false");
+      saveSettings();
+      showToast(state.chordMode ? "One-finger chords on — press any white key" : "One-finger chords off");
+    });
     $("rec-btn").addEventListener("click", toggleRecording);
+    $("rec-midi").addEventListener("click", exportMidi);
     $("rec-stop").addEventListener("click", () => {
       if (recorder.recording) toggleRecording();
       stopPlayback();
@@ -1555,8 +2026,7 @@
       if (!songState.active) { showToast("Press Start learning first"); return; }
       const midi = songState.steps[songState.index].midi;
       setTarget(midi);
-      audio.noteOn(midi);
-      setTimeout(() => audio.noteOff(midi), 450);
+      playHint(midi, 0.5);
       $("song-count").textContent = "Hint: " + noteName(midi) + " — play it!";
       $("song-count").className = "target-sub";
     });
@@ -1574,8 +2044,7 @@
     $("practice-new").addEventListener("click", newPracticeNote);
     $("practice-repeat").addEventListener("click", () => {
       if (practiceState.midi === null) return;
-      audio.noteOn(practiceState.midi);
-      setTimeout(() => audio.noteOff(practiceState.midi), 700);
+      playHint(practiceState.midi, 0.7);
     });
     $("practice-reset").addEventListener("click", resetPractice);
 
@@ -1694,6 +2163,12 @@
     wire();
     applySettings();
     resetStatus();
+    // Offline-ready PWA (secure contexts only; silently skipped elsewhere).
+    try {
+      if (typeof navigator !== "undefined" && "serviceWorker" in navigator && typeof window !== "undefined" && window.isSecureContext) {
+        navigator.serviceWorker.register("sw.js").catch(() => {});
+      }
+    } catch (_) { /* offline support is a bonus, never a blocker */ }
     practiceState.range = [60, 84];
     $("practice-range").value = "60,84";
   }

@@ -2,12 +2,22 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="PianoLab — a free, beginner-friendly virtual piano you play with your computer keyboard. Learn songs, practice notes and scales, and customize everything." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1020" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="PianoLab — a free, beginner-friendly virtual piano you play with your keyboard or fingers. Watch songs on YouTube, follow the keys, learn scales and play freely. Works offline, no install." />
+  <meta property="og:title" content="PianoLab — Learn &amp; Play Piano" />
+  <meta property="og:description" content="A complete beginner-friendly piano in your browser. Play songs, follow YouTube guides, practice notes and scales." />
+  <meta property="og:type" content="website" />
   <title>PianoLab — Learn &amp; Play Piano</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="manifest" href="manifest.webmanifest" />
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body data-theme="midnight">
+<body data-theme="midnight" data-level="beginner">
   <div class="app">
     <!-- ============ TOP BAR ============ -->
     <header class="topbar">
@@ -75,18 +85,23 @@
           </div>
           <div class="control-group">
             <label>Sustain</label>
-            <button class="btn toggle" id="sustain-btn" title="Hold Space to sustain">Off <kbd>Space</kbd></button>
+            <button class="btn toggle" id="sustain-btn" aria-pressed="false" title="Hold Space to sustain">Off <kbd>Space</kbd></button>
           </div>
-          <div class="control-group grow">
+          <div class="control-group">
+            <label>One-finger chords</label>
+            <button class="btn toggle" id="chord-btn" aria-pressed="false" title="Press one key, hear a full chord">Off</button>
+          </div>
+          <div class="control-group grow advanced-only">
             <label>Recorder</label>
             <div class="button-row">
               <button class="btn" id="rec-btn">● Record</button>
               <button class="btn" id="rec-stop" disabled>■ Stop</button>
               <button class="btn" id="rec-play" disabled>▶ Play back</button>
+              <button class="btn ghost" id="rec-midi" disabled>⬇ MIDI</button>
               <span class="hint" id="rec-status">0 notes</span>
             </div>
           </div>
-          <div class="control-group">
+          <div class="control-group advanced-only">
             <label>Metronome</label>
             <div class="button-row">
               <button class="btn toggle" id="metro-btn">Off</button>
@@ -99,10 +114,19 @@
 
       <!-- ============ LEARN PANEL ============ -->
       <section id="panel-learn" class="panel hidden">
-        <div class="learn-tabs" role="tablist">
-          <button class="learn-tab active" data-learn="songs" role="tab">🎵 Songs</button>
-          <button class="learn-tab" data-learn="notes" role="tab">🎯 Note Practice</button>
-          <button class="learn-tab" data-learn="scales" role="tab">📈 Scales</button>
+        <div class="learn-tabs" role="tablist" aria-label="Learning modes">
+          <button class="learn-tab active" data-learn="songs" role="tab" aria-selected="true">🎵 Songs</button>
+          <button class="learn-tab" data-learn="notes" role="tab" aria-selected="false">🎯 Note Practice</button>
+          <button class="learn-tab" data-learn="scales" role="tab" aria-selected="false">📈 Scales</button>
+          <button class="learn-tab" data-learn="watch" role="tab" aria-selected="false">📺 Watch &amp; Play</button>
+          <span class="level-wrap">
+            <label for="level-select">Level</label>
+            <select id="level-select" aria-label="Your piano level">
+              <option value="beginner" selected>🌱 Beginner</option>
+              <option value="intermediate">🌿 Intermediate</option>
+              <option value="advanced">🚀 Advanced</option>
+            </select>
+          </span>
         </div>
 
         <!-- SONGS -->
@@ -242,13 +266,92 @@
             <div class="note-strip" id="scale-strip"></div>
           </div>
         </div>
+
+        <!-- WATCH & PLAY (YouTube) -->
+        <div id="learn-watch" class="learn-view hidden">
+          <p class="small-note">Paste any YouTube song link, press play, and the piano below will light up the exact keys to press — in time with the video. The guide follows the built-in song chart (or a chart you tap in yourself) with an adjustable offset so you can line it up perfectly. PianoLab never hosts or downloads YouTube audio; playback happens inside YouTube's own player.</p>
+          <div class="learn-controls">
+            <div class="control-group grow">
+              <label for="yt-url">YouTube link or song name</label>
+              <input type="url" id="yt-url" placeholder="https://www.youtube.com/watch?v=…  or  type a song name" autocomplete="off" />
+            </div>
+            <div class="control-group">
+              <label>&nbsp;</label>
+              <div class="button-row">
+                <button class="btn primary" id="yt-load">Load video</button>
+                <button class="btn ghost" id="yt-search">🔍 Search YouTube</button>
+              </div>
+            </div>
+          </div>
+          <div class="yt-player-wrap hidden" id="yt-player-wrap">
+            <div id="yt-holder"></div>
+          </div>
+          <p class="hint" id="yt-status" aria-live="polite">No video loaded yet. The offline piano below keeps working even without internet.</p>
+          <div class="learn-controls yt-controls">
+            <div class="control-group">
+              <label for="yt-chart">Guide song</label>
+              <select id="yt-chart">
+                <option value="twinkle">Twinkle, Twinkle, Little Star</option>
+                <option value="mary">Mary Had a Little Lamb</option>
+                <option value="ode">Ode to Joy</option>
+                <option value="jingle">Jingle Bells</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label for="yt-offset">Sync offset <span id="yt-offset-val">0.00s</span></label>
+              <input type="range" id="yt-offset" min="-2" max="5" step="0.05" value="0" />
+            </div>
+            <div class="control-group">
+              <label for="yt-transpose">Transpose</label>
+              <select id="yt-transpose">
+                <option value="-6">−6</option><option value="-5">−5</option><option value="-4">−4</option><option value="-3">−3</option><option value="-2">−2</option><option value="-1">−1</option><option value="0" selected>0 (original)</option><option value="1">+1</option><option value="2">+2</option><option value="3">+3</option><option value="4">+4</option><option value="5">+5</option><option value="6">+6</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label for="yt-rate">Video speed</label>
+              <select id="yt-rate">
+                <option value="0.5">0.5× slow</option>
+                <option value="0.75">0.75×</option>
+                <option value="1" selected>1× normal</option>
+                <option value="1.25">1.25×</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label>Guide</label>
+              <div class="button-row">
+                <button class="btn toggle" id="yt-guide-btn" aria-pressed="false">Follow keys: Off</button>
+                <button class="btn" id="yt-play-btn">▶ Play video</button>
+              </div>
+            </div>
+            <div class="control-group advanced-only">
+              <label>Make your own chart</label>
+              <div class="button-row">
+                <button class="btn toggle" id="yt-chart-rec" aria-pressed="false">● Tap-chart: Off</button>
+                <button class="btn ghost" id="yt-chart-clear">Clear</button>
+                <button class="btn ghost" id="yt-chart-export">Export</button>
+                <label class="btn ghost file-btn" for="yt-chart-import">Import</label>
+                <input type="file" id="yt-chart-import" accept="application/json,.json" class="hidden" />
+              </div>
+            </div>
+          </div>
+          <div class="learn-stage">
+            <div class="target-card">
+              <span class="target-label">Next key in the video</span>
+              <strong id="yt-target">—</strong>
+              <span class="target-sub" id="yt-count">Load a video and play it</span>
+              <span class="played-echo" id="yt-echo">Last key: —</span>
+              <span class="key-hint" id="yt-keyhint"></span>
+            </div>
+            <div class="progress" role="progressbar" aria-label="Guide progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="yt-progress"></div></div>
+          </div>
+        </div>
       </section>
 
       <!-- ============ STATUS BAR ============ -->
       <section class="statusbar">
         <div class="status-left">
           <span class="dot" id="status-dot"></span>
-          <span id="status-text">Ready — press a key to play</span>
+          <span id="status-text" aria-live="polite">Ready — press a key to play</span>
         </div>
         <div class="status-right">
           <span id="note-readout">Note: —</span>
@@ -285,6 +388,13 @@
         </div>
         <label class="check"><input type="checkbox" id="show-names" checked /> Note names</label>
         <label class="check"><input type="checkbox" id="show-letters" checked /> Key letters</label>
+        <div class="quick-item">
+          <label for="kb-width">Piano size</label>
+          <select id="kb-width">
+            <option value="fit" selected>Fit screen (all keys)</option>
+            <option value="zoom">Large keys (scroll)</option>
+          </select>
+        </div>
       </section>
     </main>
   </div>
@@ -381,7 +491,8 @@
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <noscript><div style="position:fixed;inset:auto 16px 16px;background:#b91c1c;color:#fff;padding:14px 18px;border-radius:12px;z-index:99">PianoLab needs JavaScript to play sounds. Please enable JavaScript and reload.</div></noscript>
+  <div class="toast" id="toast" aria-live="polite"></div>
 
   <script src="app.js"></script>
 </body>

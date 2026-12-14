@@ -434,3 +434,73 @@ body::before {
 .note-chip.current { box-shadow: 0 6px 20px rgba(255,159,67,.45); }
 .score-box:nth-child(3) strong { color: var(--accent); }
 
+/* ============================================================
+   PRODUCTION / MOBILE-FIRST PASS
+   ============================================================ */
+* { -webkit-tap-highlight-color: transparent; }
+html { overscroll-behavior-y: none; }
+body { overscroll-behavior-y: none; }
+.btn, .mode-tab, .learn-tab { touch-action: manipulation; }
+button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px;
+}
+
+/* Fluid piano: all 37 keys always fit the screen by default. */
+.keyboard { min-width: 0; width: 100%; }
+.octave { flex: 7 1 0 !important; }
+.octave.partial { flex: 1 1 0 !important; }
+body.keyboard-zoom .keyboard { min-width: 880px; }
+body.keyboard-zoom .keyboard-scroll { overflow-x: auto; }
+#falling-notes { width: 100%; height: auto; aspect-ratio: 880 / 140; }
+
+/* Level gating: beginners see a calm, focused surface. */
+body[data-level="beginner"] .advanced-only { display: none !important; }
+.level-wrap { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.level-wrap label { font-size: 11px; text-transform: uppercase; letter-spacing: .9px; color: var(--muted); font-weight: 700; }
+.level-wrap select { padding: 7px 10px; }
+
+/* YouTube */
+.yt-player-wrap {
+  position: relative; width: 100%; max-width: 640px; aspect-ratio: 16 / 9;
+  margin: 14px 0 10px; border-radius: 14px; overflow: hidden;
+  border: 1px solid var(--panel-border); background: #000; box-shadow: var(--shadow);
+}
+.yt-player-wrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.yt-controls { margin-top: 14px; }
+.file-btn { display: inline-flex; align-items: center; }
+
+@media (max-width: 720px) {
+  .app { padding: 10px 10px calc(20px + env(safe-area-inset-bottom)); }
+  .hero { padding: 14px 16px; margin-bottom: 12px; border-radius: 16px; }
+  .hero h1 { font-size: 21px; }
+  .hero p { display: none; }
+  .eyebrow { font-size: 10px; letter-spacing: 1.6px; }
+  .brand-text strong { font-size: 18px; }
+  .brand-icon { font-size: 26px; }
+  .top-actions { gap: 6px; }
+  #chip-keys { display: none; }
+  .equalizer { display: none; }
+  .btn { min-height: 48px; padding: 12px 16px; font-size: 14px; }
+  .btn.small { min-height: 48px; min-width: 48px; }
+  .mode-tab, .learn-tab { min-height: 48px; padding: 10px 16px; font-size: 14px; }
+  select, input[type="number"], input[type="url"] { min-height: 48px; font-size: 16px; padding: 10px 12px; }
+  .check input { width: 22px; height: 22px; }
+  .control-group { min-width: 0; flex: 1 1 140px; }
+  .keyboard { height: 190px; }
+  .key .note-name { font-size: 10px; }
+  .key .key-letter { font-size: 9px; padding: 1px 4px; }
+  .target-card strong { font-size: 26px; }
+  .drawer, .modal { width: 100vw; }
+  .level-wrap { margin-left: 0; }
+  .quickbar { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before, .hero::after, .btn.primary, .equalizer.active i,
+  .key.target::after, .virtual-banner.playing .virtual-dot, .confetti {
+    animation: none !important;
+  }
+  .confetti { display: none !important; }
+  * { transition-duration: .01ms !important; }
+}
+
