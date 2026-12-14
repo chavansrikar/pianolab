@@ -98,6 +98,36 @@ Then visit `http://localhost:8000`.
   uses a look-ahead scheduler with anti-burst resync.
 - `prefers-reduced-motion` disables the falling-note/aurora/confetti motion.
 
+## Architecture (rebuild)
+
+```
+Phone/Desktop browser                          Optional server
+┌──────────────────────────────┐   background   ┌────────────────────┐
+│ PianoLab PWA (static)        │  sync only →   │ Rust API (Axum)    │
+│ • WebAudio synth + scheduler │  (XP events)   │ • /health          │
+│ • Learning path + XP (local) │                │ • /api/lessons     │
+│ • Chord trainer, YT guide    │  ←─────────    │ • /api/progress    │
+│ • Recorder/MIDI, metronome   │   catalog      │ • /api/leaderboard │
+└──────────────────────────────┘                └────────────────────┘
+        audio never leaves the device
+```
+
+- **Learning path (Learn tab):** 21 lessons — 🌱 Beginner (7) → 🌿 Intermediate (7) →
+  🚀 Advanced (7). Each lesson deep-links into the right tool with the right
+  settings, detects completion from real success events, and awards XP
+  (50/75/100). Completing 6 of 7 in a level auto-unlocks the next. Progress +
+  a sync queue persist in `localStorage` (`pianolab.progress.v1`); corrupt data
+  falls back to fresh state.
+- **Chord trainer** 🎸: build major/minor triads by pitch class (any
+  order/octave), guided I–IV–V–I and i–iv–V–i progressions + an all-triads exam.
+- **Rust API (`api/`):** Axum/Tokio service — health, lesson catalog, idempotent
+  progress upserts (first completion only awards XP), leaderboard. `cargo test`
+  = 5 passing tests. It is **data-only**: it cannot lower audio latency (that is
+  bounded by the device/browser), and the PWA works fully without it. Deploy it
+  on Fly.io/Render/Railway/a VPS (see `api/README.md` + Dockerfile), then enter
+  its address in **Settings → Cloud progress sync**. The frontend CSP allowlists
+  `*.fly.dev`, `*.onrender.com`, `*.railway.app` and same-origin.
+
 ## Production / hosting
 
 - **Installable & offline:** `manifest.webmanifest` + `sw.js` (stale-while-

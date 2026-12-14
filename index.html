@@ -114,10 +114,31 @@
 
       <!-- ============ LEARN PANEL ============ -->
       <section id="panel-learn" class="panel hidden">
+        <!-- ============ LEARNING PATH ============ -->
+        <div class="path-card" id="path-card">
+          <div class="path-head">
+            <div>
+              <span class="path-eyebrow">YOUR LEARNING PATH</span>
+              <strong id="path-title">🌱 Beginner journey</strong>
+            </div>
+            <div class="xp-box"><span>XP</span><strong id="xp-value">0</strong></div>
+          </div>
+          <div class="path-levels" role="tablist" aria-label="Learning levels">
+            <button class="path-level active" data-path-level="beginner">🌱 Beginner</button>
+            <button class="path-level" data-path-level="intermediate">🌿 Intermediate</button>
+            <button class="path-level" data-path-level="advanced">🚀 Advanced</button>
+          </div>
+          <div class="progress path-progress" role="progressbar" aria-label="Overall learning progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="path-progress-fill"></div></div>
+          <p class="hint" id="path-summary">Pick a lesson below — finish it to earn XP and grow.</p>
+          <div class="lessons-list" id="lessons-list" aria-label="Lessons"></div>
+          <button class="btn ghost small" id="path-reset">Reset all progress</button>
+        </div>
+
         <div class="learn-tabs" role="tablist" aria-label="Learning modes">
           <button class="learn-tab active" data-learn="songs" role="tab" aria-selected="true">🎵 Songs</button>
           <button class="learn-tab" data-learn="notes" role="tab" aria-selected="false">🎯 Note Practice</button>
           <button class="learn-tab" data-learn="scales" role="tab" aria-selected="false">📈 Scales</button>
+          <button class="learn-tab" data-learn="chords" role="tab" aria-selected="false">🎸 Chords</button>
           <button class="learn-tab" data-learn="watch" role="tab" aria-selected="false">📺 Watch &amp; Play</button>
           <span class="level-wrap">
             <label for="level-select">Level</label>
@@ -264,6 +285,42 @@
             </div>
             <div class="progress"><div class="progress-fill" id="scale-progress"></div></div>
             <div class="note-strip" id="scale-strip"></div>
+          </div>
+        </div>
+
+        <!-- CHORD TRAINER -->
+        <div id="learn-chords" class="learn-view hidden">
+          <div class="learn-controls">
+            <div class="control-group">
+              <label for="chord-mode">Chord set</label>
+              <select id="chord-mode">
+                <option value="major" selected>Major I–IV–V–I (in C)</option>
+                <option value="minor">Minor i–iv–V–i (in Am)</option>
+                <option value="all">All triads (exam)</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label>&nbsp;</label>
+              <div class="button-row">
+                <button class="btn primary" id="chord-new">New set</button>
+                <button class="btn" id="chord-hear">🔊 Hear chord</button>
+              </div>
+            </div>
+          </div>
+          <div class="learn-stage">
+            <div class="target-card">
+              <span class="target-label">Build this chord (any order)</span>
+              <strong id="chord-target">—</strong>
+              <span class="target-sub" id="chord-count">Press “New set” to begin</span>
+              <span class="played-echo" id="chord-echo">Last key: —</span>
+              <span class="key-hint" id="chord-keyhint"></span>
+            </div>
+            <div class="score-row">
+              <div class="score-box"><span>Score</span><strong id="chord-score">0</strong></div>
+              <div class="score-box"><span>Streak</span><strong id="chord-streak">0</strong></div>
+              <div class="score-box"><span>Chords</span><strong id="chord-done">0</strong></div>
+            </div>
+            <p class="hint">Tip: a major triad is root + 4 + 7 semitones; minor is root + 3 + 7. Inversions (any octave/order) count.</p>
           </div>
         </div>
 
@@ -453,6 +510,21 @@
         <div class="setting-row inline">
           <label class="check"><input type="checkbox" id="set-names" checked /> Show note names</label>
           <label class="check"><input type="checkbox" id="set-letters" checked /> Show keyboard letters</label>
+        </div>
+
+        <h3>Cloud progress sync (optional Rust API)</h3>
+        <p class="small-note">Leave blank to stay 100% on-device. If you host the PianoLab Rust API (`api/` folder), enter its address here and your lesson XP will sync to it in the background — it never affects sound or latency, and works offline with a retry queue.</p>
+        <div class="setting-row">
+          <label for="api-base">API address</label>
+          <input type="url" id="api-base" placeholder="https://your-app.fly.dev" autocomplete="off" />
+        </div>
+        <div class="setting-row">
+          <label for="api-user">Your sync ID (any name/code)</label>
+          <input type="text" id="api-user" placeholder="e.g. srikar-phone" autocomplete="off" />
+        </div>
+        <div class="button-row">
+          <button class="btn" id="api-test">Test connection</button>
+          <span class="hint" id="api-status">Sync off (on-device only)</span>
         </div>
 
         <h3>About</h3>

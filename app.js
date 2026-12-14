@@ -11,6 +11,8 @@
   const NOTE_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
   const BLACK_PCS = [1, 3, 6, 8, 10];
   const STORAGE_KEY = "pianolab.settings.v1";
+  const PROGRESS_KEY = "pianolab.progress.v1";
+  const API_KEY = "pianolab.api.v1";
 
   // physical key -> semitone offset from C4 (MIDI 60)
   const DEFAULT_KEYMAP = {
@@ -172,6 +174,103 @@
     const result = {};
     for (const [key, offset] of Object.entries(state.keyMap)) result[offset] = key;
     return result;
+  }
+
+  /* ============================================================
+     LEARNING PROGRESS (XP + lesson completion, on-device first)
+     ============================================================ */
+  const progressState = {
+    totalXP: 0,
+    lessons: {}, // id -> {completed, completions, xpEarned, lastAt}
+    currentLessonId: null,
+    pendingSync: [],
+  };
+
+  function loadProgress() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PROGRESS_KEY) || "null");
+      if (!raw || raw.version !== 1) return;
+      if (Number.isFinite(raw.totalXP) && raw.totalXP >= 0) progressState.totalXP = Math.floor(raw.totalXP);
+      if (raw.lessons && typeof raw.lessons === "object") {
+        for (const [id, rec] of Object.entries(raw.lessons)) {
+          if (id.length > 80 || !rec || typeof rec !== "object") continue;
+          progressState.lessons[id] = {
+            completed: rec.completed === true,
+            completions: Number.isFinite(rec.completions) ? Math.max(0, Math.floor(rec.completions)) : 0,
+            xpEarned: Number.isFinite(rec.xpEarned) ? Math.max(0, Math.floor(rec.xpEarned)) : 0,
+            lastAt: typeof rec.lastAt === "string" ? rec.lastAt : null,
+          };
+        }
+      }
+      if (Array.isArray(raw.pendingSync)) {
+        progressState.pendingSync = raw.pendingSync.filter((p) => p && p.lesson_id).slice(0, 50);
+      }
+    } catch (_) { /* corrupt progress -> start fresh */ }
+  }
+
+  function saveProgress() {
+    try {
+      localStorage.setItem(PROGRESS_KEY, JSON.stringify({
+        version: 1,
+        totalXP: progressState.totalXP,
+        lessons: progressState.lessons,
+        pendingSync: progressState.pendingSync,
+        updatedAt: new Date().toISOString(),
+      }));
+    } catch (_) { /* storage unavailable: progress stays in memory */ }
+  }
+
+  /* Optional Rust-API sync. Disabled unless the user configures an API
+     address in Settings — the piano never calls the network by default. */
+  const apiCfg = { base: "", user: "" };
+
+  function loadApiCfg() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(API_KEY) || "{}");
+      if (typeof raw.base === "string") apiCfg.base = raw.base.slice(0, 300);
+      if (typeof raw.user === "string") apiCfg.user = raw.user.slice(0, 80);
+    } catch (_) {}
+  }
+
+  function saveApiCfg() {
+    try { localStorage.setItem(API_KEY, JSON.stringify(apiCfg)); } catch (_) {}
+  }
+
+  function apiStatus(msg) {
+    const el = $("api-status");
+    if (el) el.textContent = msg;
+  }
+
+  function queueSync(payload) {
+    if (!apiCfg.base) return;
+    progressState.pendingSync.push(payload);
+    if (progressState.pendingSync.length > 50) progressState.pendingSync.shift();
+    saveProgress();
+    flushApiQueue();
+  }
+
+  function flushApiQueue() {
+    if (!apiCfg.base || typeof fetch !== "function" || !progressState.pendingSync.length) return;
+    const base = apiCfg.base.replace(/\/+$/, "");
+    const items = [...progressState.pendingSync];
+    let done = 0;
+    const step = (i) => {
+      if (i >= items.length) {
+        if (done) {
+          progressState.pendingSync = progressState.pendingSync.filter((p) => !items.includes(p));
+          saveProgress();
+          apiStatus("Synced ✓ " + done + " update(s)");
+        }
+        return;
+      }
+      fetch(base + "/api/progress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(items[i]),
+      }).then((r) => { if (r.ok) done++; step(i + 1); })
+        .catch(() => { apiStatus("Sync pending — will retry later"); step(items.length); });
+    };
+    step(0);
   }
 
   /* ============================================================
@@ -581,7 +680,7 @@
         const hue = (((n.midi % 12) + 12) % 12) * 30;
         ctx.save();
         ctx.shadowColor = "hsl(" + hue + ",90%,65%)";
-        ctx.shadowBlur = 16;
+        ctx.shadowBlur = this.notes.length < 40 ? 10 : 0;
         const g = ctx.createLinearGradient(0, y - 10, 0, y + 10);
         g.addColorStop(0, "hsla(" + hue + ",95%,78%,.95)");
         g.addColorStop(1, "hsla(" + hue + ",85%,52%,.9)");
@@ -652,6 +751,10 @@
         ytOnPress(midi);
         // One-finger chords: white key -> major triad, scheduled on the audio clock.
         if (state.chordMode && !isBlack(midi) && audio.ctx) {
+          chordRootsTouched.add(((midi % 12) + 12) % 12);
+          if (chordRootsTouched.has(0) && chordRootsTouched.has(5) && chordRootsTouched.has(7)) {
+            maybeCompleteCurrent("chords-mode");
+          }
           [4, 7].forEach((off) => {
             const h = audio.scheduleNote(midi + off, audio.ctx.currentTime, 1.4, 0.6);
             if (h) { setKeyActive(midi + off, true); visualizer.impact(midi + off); }
@@ -868,6 +971,361 @@
   const practiceState = { midi: null, mode: "sight", range: [60, 84], score: 0, streak: 0, best: 0, awaiting: false, timer: null };
   const scaleState = { notes: [], index: 0, active: false, timers: [] };
 
+  /* ============================================================
+     LEARNING PATH — lessons per level, XP, chord trainer
+     ============================================================ */
+  const PATH_TITLES = {
+    beginner: "🌱 Beginner journey",
+    intermediate: "🌿 Intermediate journey",
+    advanced: "🚀 Advanced journey",
+  };
+
+  const LESSONS = [
+    // 🌱 Beginner
+    { id: "b1-keys", level: "beginner", kind: "notes", xp: 50, title: "Meet the keys", desc: "Find any note C4–C5, 5 in a row", mode: "sight", range: [60, 72] },
+    { id: "b2-twinkle", level: "beginner", kind: "songs-step", xp: 50, title: "First song: Twinkle", desc: "Step-by-step, hints allowed", song: "twinkle" },
+    { id: "b3-listen", level: "beginner", kind: "songs-virtual", xp: 50, title: "Listen: Twinkle performs", desc: "Watch the keys play themselves", song: "twinkle" },
+    { id: "b4-cscale", level: "beginner", kind: "scale", xp: 50, title: "C major climb", desc: "One octave up and down", root: "0", type: "major" },
+    { id: "b5-mary-band", level: "beginner", kind: "songs-playalong", xp: 50, title: "Play with the band", desc: "Mary Had a Little Lamb backing track", song: "mary" },
+    { id: "b6-ear", level: "beginner", kind: "notes", xp: 50, title: "Hear a note", desc: "Ear training, easy range", mode: "ear", range: [60, 72] },
+    { id: "b7-chords1", level: "beginner", kind: "chords-mode", xp: 50, title: "One-finger chords", desc: "Press C, F and G — hear full chords" },
+    // 🌿 Intermediate
+    { id: "i1-mary", level: "intermediate", kind: "songs-step", xp: 75, title: "Mary, fluent", desc: "Step-by-step without hints", song: "mary" },
+    { id: "i2-ode", level: "intermediate", kind: "songs-step", xp: 75, title: "Ode to Joy rhythm", desc: "Long and short notes", song: "ode" },
+    { id: "i3-gscale", level: "intermediate", kind: "scale", xp: 75, title: "G major scale", desc: "New key, same pattern", root: "7", type: "major" },
+    { id: "i4-aminor", level: "intermediate", kind: "scale", xp: 75, title: "A minor colour", desc: "Natural minor, pentatonic next", root: "9", type: "minor" },
+    { id: "i5-chords", level: "intermediate", kind: "chords", xp: 75, title: "Chord trainer I–IV–V–I", desc: "Build C, F and G triads", chordMode: "major" },
+    { id: "i6-ear-med", level: "intermediate", kind: "notes", xp: 75, title: "Ear training: medium", desc: "Listen and find, C4–C6", mode: "ear", range: [60, 84] },
+    { id: "i7-watch", level: "intermediate", kind: "watch", xp: 75, title: "Follow a video tutorial", desc: "YouTube Watch & Play guide", song: "twinkle" },
+    // 🚀 Advanced
+    { id: "a1-jingle", level: "advanced", kind: "songs-playalong", xp: 100, title: "Jingle Bells at speed", desc: "Fast tempo play-along", song: "jingle", speed: 4 },
+    { id: "a2-chromatic", level: "advanced", kind: "scale", xp: 100, title: "Chromatic climb", desc: "Every semitone, by ear", root: "0", type: "chromatic" },
+    { id: "a3-ear-hard", level: "advanced", kind: "notes", xp: 100, title: "Hard ear: C3–C6", desc: "Full-range listening", mode: "ear", range: [48, 84] },
+    { id: "a4-chords-all", level: "advanced", kind: "chords", xp: 100, title: "All-triads exam", desc: "Random major/minor triads", chordMode: "all" },
+    { id: "a5-record", level: "advanced", kind: "record", xp: 100, title: "Chords + record + MIDI", desc: "Play chords, record, export MIDI" },
+    { id: "a6-tapchart", level: "advanced", kind: "tapchart", xp: 100, title: "Make your own video chart", desc: "Tap-chart a tutorial, then follow it", song: "twinkle" },
+    { id: "a7-exam", level: "advanced", kind: "exam", xp: 100, title: "Exam: labels hidden", desc: "10-note streak, no key labels", mode: "ear", range: [48, 84] },
+  ];
+
+  let pathLevel = null; // null until first applySettings -> defaults to saved level
+  const chordRootsTouched = new Set();
+
+  function lessonById(id) { return LESSONS.find((l) => l.id === id) || null; }
+
+  function completeLesson(lessonId) {
+    const lesson = lessonById(lessonId);
+    if (!lesson) return false;
+    const prev = progressState.lessons[lessonId] || { completed: false, completions: 0, xpEarned: 0, lastAt: null };
+    const firstTime = !prev.completed;
+    prev.completed = true;
+    prev.completions = (prev.completions || 0) + 1;
+    prev.lastAt = new Date().toISOString();
+    if (firstTime) {
+      prev.xpEarned = (prev.xpEarned || 0) + lesson.xp;
+      progressState.totalXP += lesson.xp;
+      showToast("Lesson complete! +" + lesson.xp + " XP 🎉");
+      celebrate();
+      queueSync({
+        user_id: apiCfg.user || null, lesson_id: lesson.id, xp_delta: lesson.xp,
+        completed: true, level: state.level, client_ts: new Date().toISOString(),
+      });
+    }
+    progressState.lessons[lessonId] = prev;
+    if (progressState.currentLessonId === lessonId) progressState.currentLessonId = null;
+    saveProgress();
+    renderPath();
+    // Auto-raise the level after 6 of 7 lessons in the current level.
+    const counts = {};
+    LESSONS.forEach((l) => { if (progressState.lessons[l.id] && progressState.lessons[l.id].completed) counts[l.level] = (counts[l.level] || 0) + 1; });
+    if (state.level === "beginner" && (counts.beginner || 0) >= 6) { setLevel("intermediate", false); showToast("🌿 Intermediate unlocked!"); }
+    else if (state.level === "intermediate" && (counts.intermediate || 0) >= 6) { setLevel("advanced", false); showToast("🚀 Advanced unlocked!"); }
+    pathLevel = state.level;
+    renderPath();
+    return firstTime;
+  }
+
+  function maybeCompleteCurrent(kind) {
+    const id = progressState.currentLessonId;
+    if (!id) return false;
+    const lesson = lessonById(id);
+    if (lesson && lesson.kind === kind) return completeLesson(id);
+    return false;
+  }
+
+  function clickEl(el) {
+    if (!el) return;
+    if (typeof el.click === "function") el.click();
+    else if (typeof el.fire === "function") el.fire("click", {});
+  }
+
+  function activateTab(tabSelector, attr, value) {
+    const el = [...document.querySelectorAll(tabSelector)].find((t) => t.dataset[attr] === value);
+    clickEl(el);
+  }
+  const activateLearnTab = (name) => activateTab(".learn-tab", "learn", name);
+  const activateModeTab = (name) => activateTab(".mode-tab", "mode", name);
+
+  function renderPath() {
+    const list = $("lessons-list");
+    if (!list) return;
+    const title = $("path-title");
+    if (title) title.textContent = PATH_TITLES[pathLevel] || PATH_TITLES.beginner;
+    const xpEl = $("xp-value");
+    if (xpEl) xpEl.textContent = String(progressState.totalXP);
+    document.querySelectorAll(".path-level").forEach((b) => b.classList.toggle("active", b.dataset.pathLevel === pathLevel));
+    const levelLessons = LESSONS.filter((l) => l.level === pathLevel);
+    const doneInLevel = levelLessons.filter((l) => progressState.lessons[l.id] && progressState.lessons[l.id].completed).length;
+    const totalDone = LESSONS.filter((l) => progressState.lessons[l.id] && progressState.lessons[l.id].completed).length;
+    setProgress("path-progress-fill", LESSONS.length ? (totalDone / LESSONS.length) * 100 : 0);
+    const summary = $("path-summary");
+    if (summary) summary.textContent = `${doneInLevel} of ${levelLessons.length} ${pathLevel} lessons done • ${totalDone} of ${LESSONS.length} overall • ${progressState.totalXP} XP`;
+    list.innerHTML = "";
+    levelLessons.forEach((lesson) => {
+      const done = !!(progressState.lessons[lesson.id] && progressState.lessons[lesson.id].completed);
+      const btn = document.createElement("button");
+      btn.className = "lesson-btn" + (done ? " done" : "");
+      if (btn.dataset) btn.dataset.lessonId = lesson.id;
+      const mark = document.createElement("span");
+      mark.className = "mark";
+      mark.textContent = done ? "✓" : "○";
+      const texts = document.createElement("span");
+      texts.className = "lt";
+      const strong = document.createElement("strong");
+      strong.textContent = lesson.title;
+      const small = document.createElement("small");
+      small.textContent = lesson.desc;
+      texts.append(strong, small);
+      const xp = document.createElement("span");
+      xp.className = "xp";
+      xp.textContent = done ? "Done" : "+" + lesson.xp + " XP";
+      btn.append(mark, texts, xp);
+      btn.addEventListener("click", () => startLesson(lesson.id));
+      list.appendChild(btn);
+    });
+  }
+
+  function startLesson(lessonId) {
+    const lesson = lessonById(lessonId);
+    if (!lesson) return;
+    progressState.currentLessonId = lessonId;
+    pathLevel = lesson.level;
+    blurControls();
+    audio.init();
+    switch (lesson.kind) {
+      case "notes":
+      case "exam": {
+        if (lesson.kind === "exam") {
+          state.showNames = false;
+          state.showLetters = false;
+          saveSettings();
+          applySettings();
+          showToast("Exam mode: key labels hidden — trust your ears/eyes");
+        }
+        activateModeTab("learn");
+        activateLearnTab("notes");
+        practiceState.mode = lesson.mode || "sight";
+        practiceState.range = lesson.range || [60, 72];
+        if ($("practice-mode")) $("practice-mode").value = practiceState.mode;
+        if ($("practice-range")) $("practice-range").value = practiceState.range.join(",");
+        newPracticeNote();
+        break;
+      }
+      case "songs-step":
+        activateModeTab("learn"); activateLearnTab("songs");
+        if ($("song-select")) $("song-select").value = lesson.song;
+        startSong();
+        break;
+      case "songs-virtual":
+        activateModeTab("learn"); activateLearnTab("songs");
+        if ($("song-select")) $("song-select").value = lesson.song;
+        startVirtualPerformance();
+        break;
+      case "songs-playalong":
+        activateModeTab("learn"); activateLearnTab("songs");
+        if ($("song-select")) $("song-select").value = lesson.song;
+        if (lesson.speed && $("song-speed")) $("song-speed").value = String(lesson.speed);
+        startPlayAlong();
+        break;
+      case "scale":
+        activateModeTab("learn"); activateLearnTab("scales");
+        if ($("scale-root")) $("scale-root").value = lesson.root;
+        if ($("scale-type")) $("scale-type").value = lesson.type;
+        startScale();
+        break;
+      case "chords":
+        activateModeTab("learn"); activateLearnTab("chords");
+        if ($("chord-mode")) $("chord-mode").value = lesson.chordMode || "major";
+        startChordTrainer();
+        showToast("Build each chord by pressing its 3 notes");
+        break;
+      case "chords-mode":
+        activateModeTab("free");
+        chordRootsTouched.clear();
+        if (!state.chordMode) { state.chordMode = true; saveSettings(); applySettings(); }
+        showToast("One-finger chords on — press C, then F, then G");
+        break;
+      case "watch":
+        activateModeTab("learn"); activateLearnTab("watch");
+        if ($("yt-chart")) $("yt-chart").value = lesson.song;
+        showToast("Paste a YouTube tutorial link, then press Play video");
+        break;
+      case "tapchart":
+        activateModeTab("learn"); activateLearnTab("watch");
+        if ($("yt-chart")) $("yt-chart").value = lesson.song;
+        if (!yt.chartRec) clickEl($("yt-chart-rec"));
+        showToast("Load a video, turn Tap-chart on, and tap each melody note");
+        break;
+      case "record": {
+        activateModeTab("free");
+        chordRootsTouched.clear();
+        if (!state.chordMode) { state.chordMode = true; saveSettings(); applySettings(); }
+        showToast("Record 8+ notes/chords, stop, then export MIDI");
+        break;
+      }
+      default:
+        break;
+    }
+    renderPath();
+    const kbSection = document.querySelector(".keyboard-section");
+    if (kbSection && typeof kbSection.scrollIntoView === "function") {
+      try { kbSection.scrollIntoView({ block: "end" }); } catch (_) {}
+    }
+  }
+
+  /* ---------- chord trainer ---------- */
+  const CHORD_SETS = {
+    major: {
+      seq: [
+        { name: "C major", root: 0, type: "maj" },
+        { name: "F major", root: 5, type: "maj" },
+        { name: "G major", root: 7, type: "maj" },
+        { name: "C major", root: 0, type: "maj" },
+      ],
+    },
+    minor: {
+      seq: [
+        { name: "A minor", root: 9, type: "min" },
+        { name: "D minor", root: 2, type: "min" },
+        { name: "E major", root: 4, type: "maj" },
+        { name: "A minor", root: 9, type: "min" },
+      ],
+    },
+  };
+
+  const chordState = {
+    mode: "major", idx: 0, target: null, pressed: new Set(),
+    score: 0, streak: 0, done: 0, mistakes: 0, timer: null,
+  };
+
+  function chordPcs(chord) {
+    const third = chord.type === "min" ? 3 : 4;
+    return [chord.root, (chord.root + third) % 12, (chord.root + 7) % 12];
+  }
+
+  function pickChordTarget() {
+    if (chordState.mode === "all") {
+      const roots = [0, 2, 4, 5, 7, 9, 11];
+      const root = roots[Math.floor(Math.random() * roots.length)];
+      const type = Math.random() < 0.5 ? "maj" : "min";
+      return { name: noteName(60 + root).replace(/\d+$/, majorMinorSuffix(type)), root, type };
+    }
+    const set = CHORD_SETS[chordState.mode] || CHORD_SETS.major;
+    return set.seq[chordState.idx % set.seq.length];
+  }
+
+  function majorMinorSuffix(type) { return type === "min" ? " minor" : " major"; }
+
+  function chordRootMidi(chord) {
+    let m = 60 + chord.root;
+    if (m > 71) m -= 12;
+    return m;
+  }
+
+  function newChord() {
+    chordState.target = pickChordTarget();
+    chordState.pressed.clear();
+    chordState.mistakes = 0;
+    const target = chordState.target;
+    $("chord-target").textContent = target.name;
+    const needed = chordPcs(target).map((pc) => shortName(60 + pc)).join(" · ");
+    $("chord-count").textContent = `${chordState.done + 1} chord(s) • notes: ${needed}`;
+    $("chord-count").className = "target-sub";
+    $("chord-score").textContent = String(chordState.score);
+    $("chord-streak").textContent = String(chordState.streak);
+    $("chord-done").textContent = String(chordState.done);
+    updateKeyHint("chord", chordRootMidi(target), true);
+    clearEcho("chord");
+  }
+
+  function startChordTrainer() {
+    if (chordState.timer) { clearTimeout(chordState.timer); chordState.timer = null; }
+    chordState.mode = $("chord-mode") ? $("chord-mode").value : "major";
+    chordState.idx = 0;
+    chordState.score = 0;
+    chordState.streak = 0;
+    chordState.done = 0;
+    newChord();
+  }
+
+  function hearChord() {
+    if (!chordState.target) return;
+    audio.init();
+    if (!audio.ctx) return;
+    const base = chordRootMidi(chordState.target);
+    [0, chordState.target.type === "min" ? 3 : 4, 7].forEach((off, i) => {
+      audio.scheduleNote(base + off, audio.ctx.currentTime + 0.03 + i * 0.09, 0.8, 0.8);
+      visualizer.impact(base + off);
+    });
+  }
+
+  function handleChordInput(midi) {
+    if (!chordState.target) return;
+    const target = chordState.target;
+    const pcs = chordPcs(target);
+    const pc = ((midi % 12) + 12) % 12;
+    const fb = $("chord-count");
+    if (!pcs.includes(pc)) {
+      chordState.mistakes++;
+      chordState.streak = 0;
+      if ($("chord-streak")) $("chord-streak").textContent = "0";
+      echoPlayed("chord", midi, false, chordRootMidi(target));
+      fb.textContent = shortName(midi) + " isn't in " + target.name + " — keep the notes you have and try again.";
+      fb.className = "target-sub bad";
+      return;
+    }
+    chordState.pressed.add(pc);
+    echoPlayed("chord", midi, true);
+    if (chordState.pressed.size >= 3) {
+      chordState.score += chordState.mistakes ? 5 : 10;
+      chordState.streak++;
+      chordState.done++;
+      fb.textContent = target.name + " built ✓";
+      fb.className = "target-sub good";
+      const base = chordRootMidi(target);
+      [0, target.type === "min" ? 3 : 4, 7].forEach((off) => { if (audio.ctx) audio.scheduleNote(base + off, audio.ctx.currentTime + 0.01, 0.55, 0.7); });
+      chordState.timer = setTimeout(() => {
+        const completesSet = chordState.mode === "all" ? chordState.done >= 6 : chordState.idx >= 3;
+        if (completesSet) {
+          fb.textContent = "Set complete! 🎉";
+          fb.className = "target-sub good";
+          maybeCompleteCurrent("chords");
+          chordState.idx = 0;
+          chordState.done = 0;
+        } else {
+          chordState.idx++;
+        }
+        chordState.timer = null;
+        newChord();
+      }, 650);
+    } else {
+      fb.textContent = chordState.pressed.size + " of 3 notes — add " + pcs.filter((p) => !chordState.pressed.has(p)).map((p) => shortName(60 + p)).join(" and ");
+      fb.className = "target-sub";
+    }
+    if ($("chord-score")) $("chord-score").textContent = String(chordState.score);
+    if ($("chord-streak")) $("chord-streak").textContent = String(chordState.streak);
+    if ($("chord-done")) $("chord-done").textContent = String(chordState.done);
+  }
+
   function clearTimers(list) {
     list.forEach((t) => clearTimeout(t));
     list.length = 0;
@@ -939,6 +1397,7 @@
         updateSongStrip();
         showToast("Song complete! 🎉");
         celebrate();
+        maybeCompleteCurrent("songs-step");
       } else {
         updateSongTarget();
       }
@@ -1017,6 +1476,8 @@
       $("practice-score").textContent = String(practiceState.score);
       $("practice-streak").textContent = String(practiceState.streak);
       $("practice-best").textContent = String(practiceState.best);
+      if (practiceState.streak >= 10) maybeCompleteCurrent("exam");
+      else if (practiceState.streak >= 5) maybeCompleteCurrent("notes");
       practiceState.timer = setTimeout(newPracticeNote, 700);
     } else {
       practiceState.streak = 0;
@@ -1103,6 +1564,7 @@
         [...$("scale-strip").children].forEach((c) => { c.classList.remove("current"); c.classList.add("done"); });
         showToast("Scale complete! 🎉");
         celebrate();
+        maybeCompleteCurrent("scale");
       } else {
         updateScaleTarget();
       }
@@ -1158,6 +1620,7 @@
     if (sub === "songs") handleSongInput(midi);
     else if (sub === "notes") handlePracticeInput(midi);
     else if (sub === "scales") handleScaleInput(midi);
+    else if (sub === "chords") handleChordInput(midi);
     // "watch" is handled by ytOnPress (echo + chart recording).
   }
 
@@ -1191,20 +1654,30 @@
       this.opts = opts;
       this.totalSec = opts.totalSec || 0;
       this.startAt = audio.ctx.currentTime + 0.06;
-      this.events = events.map((ev) => ({ ...ev, at: this.startAt + ev.start, shown: false, hidden: false }));
+      this.events = events.map((ev) => ({ ...ev, at: this.startAt + ev.start, shown: false, hidden: false, scheduled: false }));
+      // Rolling lookahead: only create oscillators for the next ~2.5s, so a
+      // long song never stalls the first note on a phone. step() refills.
+      this.scheduleWindow();
+      this.step();
+    },
 
-      this.events.forEach((ev) => {
+    scheduleWindow() {
+      if (!audio.ctx) return;
+      const horizon = audio.ctx.currentTime + 2.5;
+      for (const ev of this.events) {
+        if (ev.scheduled || ev.at > horizon) continue;
+        ev.scheduled = true;
         const handle = audio.scheduleNote(ev.midi, ev.at, ev.dur, ev.velocity);
         if (handle) this.handles.push(handle);
         if (ev.visual) visualizer.add(ev.midi, ev.at, ev.dur);
-      });
-      this.step();
+      }
     },
 
     // One animation loop driven by the audio clock. No per-note timers means
     // no timer throttling drift and no accumulated visual latency.
     step() {
       if (!this.playing || !audio.ctx) return;
+      this.scheduleWindow();
       const t = audio.ctx.currentTime;
       for (const ev of this.events) {
         if (ev.visual && !ev.shown && t >= ev.at) {
@@ -1255,6 +1728,8 @@
       [...strip.children].forEach((c) => { c.classList.remove("current"); c.classList.add("done"); });
       showToast(this.opts.doneToast || "Performance complete!");
       if (this.opts.celebrate !== false) celebrate();
+      if (this.opts.mode === "virtual") maybeCompleteCurrent("songs-virtual");
+      else if (this.opts.mode === "playalong") maybeCompleteCurrent("songs-playalong");
       if (typeof this.opts.onDone === "function") this.opts.onDone();
     },
 
@@ -1412,6 +1887,25 @@
     return yt.apiPromise;
   }
 
+  let ytEventsCache = null;
+  let ytEventsKey = "";
+  function ytGetEvents() {
+    const last = yt.recordedChart && yt.recordedChart.length ? yt.recordedChart[yt.recordedChart.length - 1] : null;
+    const key = yt.recordedChart && yt.recordedChart.length
+      ? "chart:" + yt.recordedChart.length + ":" + (last ? last.t : 0) + ":" + last.midi
+      : "song:" + ($("yt-chart") ? $("yt-chart").value : "twinkle");
+    if (ytEventsCache && ytEventsKey === key) return ytEventsCache;
+    ytEventsCache = buildYtEvents();
+    ytEventsKey = key;
+    return ytEventsCache;
+  }
+
+  let ytSaveTimer = null;
+  function ytMarkDirty() {
+    if (ytSaveTimer) clearTimeout(ytSaveTimer);
+    ytSaveTimer = setTimeout(() => { ytSaveTimer = null; ytStoreSave(); }, 600);
+  }
+
   function buildYtEvents() {
     if (yt.recordedChart && yt.recordedChart.length) {
       return yt.recordedChart
@@ -1454,7 +1948,7 @@
       if (yt.lastT >= 0 && Math.abs(t - yt.lastT) > 0.6) yt.expectedIdx = -1; // seeked
       yt.lastT = t;
       const sec = t - yt.offset;
-      const events = buildYtEvents();
+      const events = ytGetEvents();
       let idx = -1;
       for (let i = 0; i < events.length; i++) {
         if (events[i].t >= sec - 0.08) { idx = i; break; }
@@ -1476,6 +1970,7 @@
           $("yt-count").textContent = "End of the guide — rewind the video or adjust the offset to match the recording.";
           updateKeyHint("yt", null, false);
           setProgress("yt-progress", 100);
+          if (yt.recordedChart && yt.recordedChart.length) maybeCompleteCurrent("tapchart");
         }
       }
     }
@@ -1489,7 +1984,7 @@
       try { t = yt.player.getCurrentTime() || 0; } catch (_) {}
       yt.recordedChart = yt.recordedChart || [];
       yt.recordedChart.push({ t: Math.round(t * 100) / 100, midi, dur: 0.4 });
-      ytStoreSave();
+      ytMarkDirty();
       ytStatus("Chart recording… " + yt.recordedChart.length + " notes tapped at the video's timing. These are now the guide.");
     }
     if (yt.guide) echoPlayed("yt", midi, yt.expectedMidi !== null && midi === yt.expectedMidi, yt.expectedMidi === null ? undefined : yt.expectedMidi);
@@ -1744,6 +2239,7 @@
       $("rec-play").disabled = recorder.notes.length === 0;
       $("rec-midi").disabled = recorder.notes.length === 0;
       showToast("Recording saved: " + recorder.notes.length + " notes");
+      if (recorder.notes.length >= 8) maybeCompleteCurrent("record");
     }
   }
 
@@ -1818,6 +2314,18 @@
   /* ============================================================
      SETTINGS / UI WIRING
      ============================================================ */
+  function setLevel(level, announce = true) {
+    if (!["beginner", "intermediate", "advanced"].includes(level)) return;
+    state.level = level;
+    pathLevel = level;
+    document.body.dataset.level = level;
+    const sel = $("level-select");
+    if (sel) sel.value = level;
+    saveSettings();
+    renderPath();
+    if (announce) showToast(level === "beginner" ? "Beginner mode: focus on the basics" : "Level: " + level);
+  }
+
   function applySettings() {
     document.body.dataset.theme = state.theme;
     document.body.dataset.level = state.level;
@@ -1842,6 +2350,9 @@
     setChecked("show-letters", state.showLetters); setChecked("set-letters", state.showLetters);
     setVal("level-select", state.level);
     setVal("kb-width", state.kbWidth);
+    setVal("api-base", apiCfg.base);
+    setVal("api-user", apiCfg.user);
+    if (!pathLevel) pathLevel = state.level;
     const chordBtn = $("chord-btn");
     if (chordBtn) {
       chordBtn.classList.toggle("on", state.chordMode);
@@ -1850,6 +2361,7 @@
     }
     refreshLabels();
     renderKeymap();
+    renderPath();
   }
 
   function shiftOctave(delta) {
@@ -1949,7 +2461,7 @@
         });
         tab.classList.add("active");
         if (typeof tab.setAttribute === "function") tab.setAttribute("aria-selected", "true");
-        ["songs", "notes", "scales", "watch"].forEach((name) => {
+        ["songs", "notes", "scales", "chords", "watch"].forEach((name) => {
           $("learn-" + name).classList.toggle("hidden", tab.dataset.learn !== name);
         });
         stopLearningDemos();
@@ -1957,11 +2469,45 @@
       });
     });
 
-    $("level-select").addEventListener("change", (e) => {
-      state.level = e.target.value;
-      document.body.dataset.level = state.level;
-      saveSettings();
-      showToast(state.level === "beginner" ? "Beginner mode: focus on the basics" : "Level: " + state.level);
+    $("level-select").addEventListener("change", (e) => setLevel(e.target.value));
+
+    // learning path dashboard
+    document.querySelectorAll(".path-level").forEach((btn) => {
+      btn.addEventListener("click", () => setLevel(btn.dataset.pathLevel));
+    });
+    $("path-reset").addEventListener("click", () => {
+      progressState.totalXP = 0;
+      progressState.lessons = {};
+      progressState.currentLessonId = null;
+      progressState.pendingSync = [];
+      saveProgress();
+      renderPath();
+      showToast("Progress reset — fresh start!");
+    });
+
+    // chord trainer controls
+    $("chord-new").addEventListener("click", () => { blurControls(); startChordTrainer(); });
+    $("chord-hear").addEventListener("click", hearChord);
+    $("chord-mode").addEventListener("change", () => { chordState.idx = 0; chordState.done = 0; newChord(); });
+
+    // optional Rust API sync settings
+    $("api-base").addEventListener("change", (e) => {
+      apiCfg.base = e.target.value.trim();
+      saveApiCfg();
+      apiStatus(apiCfg.base ? "Sync on — progress will upload in the background" : "Sync off (on-device only)");
+      flushApiQueue();
+    });
+    $("api-user").addEventListener("change", (e) => {
+      apiCfg.user = e.target.value.trim().slice(0, 80);
+      saveApiCfg();
+    });
+    $("api-test").addEventListener("click", () => {
+      if (!apiCfg.base) { apiStatus("Enter an API address first"); return; }
+      if (typeof fetch !== "function") { apiStatus("fetch not available here"); return; }
+      apiStatus("Testing…");
+      fetch(apiCfg.base.replace(/\/+$/, "") + "/health")
+        .then((r) => apiStatus(r.ok ? "API connected ✓" : "API replied " + r.status))
+        .catch(() => apiStatus("Can't reach that address (offline or wrong URL)"));
     });
     $("kb-width").addEventListener("change", (e) => {
       state.kbWidth = e.target.value;
@@ -2159,10 +2705,13 @@
      ============================================================ */
   function init() {
     loadSettings();
+    loadProgress();
+    loadApiCfg();
     buildKeyboard();
     wire();
     applySettings();
     resetStatus();
+    flushApiQueue();
     // Offline-ready PWA (secure contexts only; silently skipped elsewhere).
     try {
       if (typeof navigator !== "undefined" && "serviceWorker" in navigator && typeof window !== "undefined" && window.isSecureContext) {
