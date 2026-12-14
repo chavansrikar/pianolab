@@ -81,6 +81,27 @@ Then visit `http://localhost:8000`.
   for a calm start; 🌿 Intermediate and 🚀 Advanced unlock them. **One-finger
   chords** turn any white key into a full chord in Free Play.
 
+## Landscape, tour & real-piano touches
+
+- **Phone landscape (740×360 / 844×390):** a dedicated compact layout — the piano
+  docks sticky at the bottom at a large size, chrome shrinks, notch safe-areas are
+  respected, and very short screens (≤400px tall) drop the chord pads/quickbar for
+  maximum key height. Rotate back and everything (mode, settings, progress) is kept.
+- **Portrait phones:** the piano also docks at the bottom (keys default to the
+  larger **zoom** size), the hero collapses away, and a dismissible tip suggests
+  rotating. Target card + glowing keys are co-visible without hunting.
+- **60-second tour 🧭:** first visit auto-opens a hands-on tour — find glowing
+  C4 → climb C–D–E → feel sustain → meet the Learning Path. Wrong keys are gentle
+  (“That was G4 — the glowing key is C4”), with a **Hear it** button. Replay anytime
+  from the top-bar Tour button; done/skipped state persists.
+- **Real piano cues:** C keys show their octave (**C4/C5**) so middle C is never a
+  mystery; a red felt strip sits above the keys; a **mini treble staff** in the song
+  card always shows the target/played note on real notation (ledger lines and ♯
+  included), bridging symbol names to sheet music.
+- **Chord pads:** six big one-finger pads (C F G Am Dm Em) above the keyboard —
+  hold to hear the triad, keys light up; they bypass lesson state and never steal a
+  pitch you're already holding.
+
 ## Mobile-first & low latency
 
 - The piano **fits the phone screen** — all 37 keys visible, no sideways hunting

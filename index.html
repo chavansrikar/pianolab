@@ -33,12 +33,16 @@
         <span class="status-chip" id="chip-latency">⚡ Tap to enable sound</span>
         <span class="status-chip" id="chip-octave">Octave: 0</span>
         <span class="status-chip" id="chip-keys" title="Shows the last hardware key the browser received">⌨ No keys yet</span>
+        <button class="btn ghost" id="btn-tour" title="Take the 60-second tour">🧭 Tour</button>
         <button class="btn ghost" id="btn-help" title="Keyboard shortcuts">⌨ Shortcuts</button>
         <button class="btn ghost" id="btn-settings" title="Customize everything">⚙ Settings</button>
       </div>
     </header>
 
     <main class="main">
+      <div class="rotate-tip" id="rotate-tip">📱 Tip: rotate your phone sideways — the piano gets big and stays on screen while you learn.
+        <button class="icon-btn" id="rotate-close" aria-label="Dismiss tip">✕</button>
+      </div>
       <!-- ============ HERO ============ -->
       <section class="hero">
         <div class="hero-glow"></div>
@@ -65,7 +69,7 @@
       <section id="panel-free" class="panel">
         <div class="control-row">
           <div class="control-group">
-            <label>Instrument</label>
+            <label for="instrument">Instrument</label>
             <select id="instrument">
               <option value="piano">Acoustic Piano</option>
               <option value="epiano">Electric Piano</option>
@@ -102,9 +106,9 @@
             </div>
           </div>
           <div class="control-group advanced-only">
-            <label>Metronome</label>
+            <label for="metro-bpm">Metronome</label>
             <div class="button-row">
-              <button class="btn toggle" id="metro-btn">Off</button>
+              <button class="btn toggle" id="metro-btn" aria-pressed="false">Off</button>
               <input type="number" id="metro-bpm" value="90" min="40" max="220" title="Beats per minute" />
             </div>
           </div>
@@ -154,7 +158,7 @@
         <div id="learn-songs" class="learn-view">
           <div class="learn-controls">
             <div class="control-group">
-              <label>Choose a song</label>
+              <label for="song-select">Choose a song</label>
               <select id="song-select">
                 <option value="twinkle">Twinkle, Twinkle, Little Star</option>
                 <option value="mary">Mary Had a Little Lamb</option>
@@ -163,7 +167,7 @@
               </select>
             </div>
             <div class="control-group">
-              <label>Tempo <span id="song-tempo-label">Medium</span></label>
+              <label for="song-speed">Tempo <span id="song-tempo-label">Medium</span></label>
               <input type="range" id="song-speed" min="1" max="5" value="3" />
             </div>
             <div class="control-group">
@@ -194,11 +198,26 @@
             <div class="target-card">
               <span class="target-label">Play this note</span>
               <strong id="song-target">—</strong>
-              <span class="target-sub" id="song-count">Press “Start learning”</span>
+              <span class="target-sub" id="song-count" aria-live="polite">Press “Start learning”</span>
               <span class="played-echo" id="song-echo">Last key: —</span>
               <span class="key-hint" id="song-keyhint"></span>
+              <svg id="staff-svg" viewBox="0 0 180 116" width="150" height="97" aria-hidden="true" focusable="false">
+                <line class="staff-line" x1="14" y1="42" x2="172" y2="42"/>
+                <line class="staff-line" x1="14" y1="50" x2="172" y2="50"/>
+                <line class="staff-line" x1="14" y1="58" x2="172" y2="58"/>
+                <line class="staff-line" x1="14" y1="66" x2="172" y2="66"/>
+                <line class="staff-line" x1="14" y1="74" x2="172" y2="74"/>
+                <text id="staff-clef" x="10" y="72" font-size="44">𝄞</text>
+                <line id="staff-ledger1" class="staff-ledger" x1="50" y1="82" x2="80" y2="82" opacity="0"/>
+                <line id="staff-ledger2" class="staff-ledger" x1="50" y1="90" x2="80" y2="90" opacity="0"/>
+                <line id="staff-ledger3" class="staff-ledger" x1="50" y1="98" x2="80" y2="98" opacity="0"/>
+                <line id="staff-ledger4" class="staff-ledger" x1="50" y1="106" x2="80" y2="106" opacity="0"/>
+                <text id="staff-acc" x="42" y="86" font-size="16"></text>
+                <line id="staff-stem" x1="73" y1="80" x2="73" y2="50"/>
+                <ellipse id="staff-note" cx="65" cy="82" rx="9" ry="6" transform="rotate(-20 65 82)"/>
+              </svg>
             </div>
-            <div class="progress"><div class="progress-fill" id="song-progress"></div></div>
+            <div class="progress" role="progressbar" aria-label="Song progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="song-progress"></div></div>
             <div class="note-strip" id="song-strip"></div>
           </div>
         </div>
@@ -207,14 +226,14 @@
         <div id="learn-notes" class="learn-view hidden">
           <div class="learn-controls">
             <div class="control-group">
-              <label>Challenge</label>
+              <label for="practice-mode">Challenge</label>
               <select id="practice-mode">
                 <option value="sight">Read the note name</option>
                 <option value="ear">Listen and find it</option>
               </select>
             </div>
             <div class="control-group">
-              <label>Range</label>
+              <label for="practice-range">Range</label>
               <select id="practice-range">
                 <option value="60,72">C4 – C5 (easy)</option>
                 <option value="60,84" selected>C4 – C6 (medium)</option>
@@ -234,7 +253,7 @@
             <div class="target-card">
               <span class="target-label" id="practice-label">Find this note</span>
               <strong id="practice-target">—</strong>
-              <span class="target-sub" id="practice-feedback">Press the matching key on the piano.</span>
+              <span class="target-sub" id="practice-feedback" aria-live="polite">Press the matching key on the piano.</span>
               <span class="played-echo" id="practice-echo">Last key: —</span>
               <span class="key-hint" id="practice-keyhint"></span>
             </div>
@@ -250,7 +269,7 @@
         <div id="learn-scales" class="learn-view hidden">
           <div class="learn-controls">
             <div class="control-group">
-              <label>Root note</label>
+              <label for="scale-root">Root note</label>
               <select id="scale-root">
                 <option value="0">C</option><option value="1">C♯</option><option value="2">D</option>
                 <option value="3">D♯</option><option value="4">E</option><option value="5">F</option>
@@ -259,7 +278,7 @@
               </select>
             </div>
             <div class="control-group">
-              <label>Scale type</label>
+              <label for="scale-type">Scale type</label>
               <select id="scale-type">
                 <option value="major">Major</option>
                 <option value="minor">Natural minor</option>
@@ -279,11 +298,11 @@
             <div class="target-card">
               <span class="target-label">Next note in the scale</span>
               <strong id="scale-target">—</strong>
-              <span class="target-sub" id="scale-count">Choose a scale and press Start</span>
+              <span class="target-sub" id="scale-count" aria-live="polite">Choose a scale and press Start</span>
               <span class="played-echo" id="scale-echo">Last key: —</span>
               <span class="key-hint" id="scale-keyhint"></span>
             </div>
-            <div class="progress"><div class="progress-fill" id="scale-progress"></div></div>
+            <div class="progress" role="progressbar" aria-label="Scale progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="progress-fill" id="scale-progress"></div></div>
             <div class="note-strip" id="scale-strip"></div>
           </div>
         </div>
@@ -311,7 +330,7 @@
             <div class="target-card">
               <span class="target-label">Build this chord (any order)</span>
               <strong id="chord-target">—</strong>
-              <span class="target-sub" id="chord-count">Press “New set” to begin</span>
+              <span class="target-sub" id="chord-count" aria-live="polite">Press “New set” to begin</span>
               <span class="played-echo" id="chord-echo">Last key: —</span>
               <span class="key-hint" id="chord-keyhint"></span>
             </div>
@@ -395,7 +414,7 @@
             <div class="target-card">
               <span class="target-label">Next key in the video</span>
               <strong id="yt-target">—</strong>
-              <span class="target-sub" id="yt-count">Load a video and play it</span>
+              <span class="target-sub" id="yt-count" aria-live="polite">Load a video and play it</span>
               <span class="played-echo" id="yt-echo">Last key: —</span>
               <span class="key-hint" id="yt-keyhint"></span>
             </div>
@@ -418,6 +437,7 @@
 
       <!-- ============ PIANO ============ -->
       <section class="keyboard-section">
+        <div class="chord-pad" id="chord-pad" aria-label="One-finger chord pads"></div>
         <div class="keyboard-scroll">
           <canvas id="falling-notes" width="880" height="140" aria-hidden="true"></canvas>
           <div class="keyboard" id="keyboard"></div>
@@ -427,15 +447,15 @@
       <!-- ============ QUICK BAR ============ -->
       <section class="quickbar">
         <div class="quick-item">
-          <label>Volume</label>
+          <label for="volume">Volume</label>
           <input type="range" id="volume" min="0" max="100" value="75" />
         </div>
         <div class="quick-item">
-          <label>Reverb</label>
+          <label for="reverb">Reverb</label>
           <input type="range" id="reverb" min="0" max="100" value="25" />
         </div>
         <div class="quick-item">
-          <label>Theme</label>
+          <label for="theme">Theme</label>
           <select id="theme">
             <option value="midnight">Midnight</option>
             <option value="light">Daylight</option>
@@ -560,6 +580,19 @@
           <li>Record yourself, then play it back with <strong>Recorder</strong>.</li>
         </ul>
       </div>
+    </div>
+  </div>
+
+  <!-- ============ 60-SECOND TOUR ============ -->
+  <div class="tour-card hidden" id="tour-card" role="dialog" aria-label="PianoLab tour">
+    <strong id="tour-title">Welcome</strong>
+    <p id="tour-text" aria-live="polite"></p>
+    <div class="tour-row">
+      <button class="btn ghost small" id="tour-skip">Skip tour</button>
+      <span class="hint" id="tour-step-label"></span>
+      <span class="tour-spacer"></span>
+      <button class="btn small hidden" id="tour-hear">🔊 Hear it</button>
+      <button class="btn primary small" id="tour-next">Start ▶</button>
     </div>
   </div>
 

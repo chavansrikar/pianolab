@@ -551,3 +551,146 @@ body[data-level="beginner"] .advanced-only { display: none !important; }
 .lesson-btn .xp { font-size: 11px; font-weight: 900; color: var(--accent); white-space: nowrap; }
 #path-reset { margin-top: 10px; }
 
+/* ============================================================
+   ROUND 2 — docked piano, landscape, tour, staff, chord pads
+   ============================================================ */
+/* Red felt strip: a small real-piano cue above the keys. */
+.keyboard-section {
+  background: linear-gradient(180deg, #5b1f2a 0%, rgba(0,0,0,.35) 16px, rgba(0,0,0,.12) 30%);
+}
+body[data-theme="light"] .keyboard-section {
+  background: linear-gradient(180deg, #7a2a3a 0%, rgba(20,16,40,.18) 16px, rgba(20,16,40,.06) 30%);
+}
+
+/* Stronger button contrast (AA vs white text). */
+.btn.primary, .mode-tab.active, .path-level.active {
+  background-image: linear-gradient(135deg, #3f5fd0, #7c3fd1);
+}
+body[data-theme="candy"] .btn.primary,
+body[data-theme="candy"] .mode-tab.active,
+body[data-theme="candy"] .path-level.active {
+  background-image: linear-gradient(135deg, #d6336c, #7b2ff7);
+}
+body[data-theme="forest"] .btn.primary,
+body[data-theme="forest"] .mode-tab.active,
+body[data-theme="forest"] .path-level.active {
+  background-image: linear-gradient(135deg, #1e7a52, #4d8a1f);
+}
+body[data-theme="light"] .btn.primary {
+  background-image: linear-gradient(135deg, #2f4fc0, #6d2fc0);
+}
+body[data-theme="light"] .target-sub.good, body[data-theme="light"] .played-echo.good { color: #15803d; }
+body[data-theme="light"] .target-sub.bad, body[data-theme="light"] .played-echo.bad { color: #be123c; }
+
+/* Chord pads */
+.chord-pad { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 10px; }
+.chord-pad button {
+  min-height: 54px; border-radius: 12px; cursor: pointer; touch-action: manipulation;
+  border: 1px solid var(--panel-border); background: rgba(255,255,255,.06); color: var(--text);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-weight: 900; font-size: 16px; padding: 6px 2px;
+}
+.chord-pad button small { font-size: 10px; color: var(--muted); font-weight: 700; }
+.chord-pad button.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; }
+.chord-pad button.on small { color: rgba(255,255,255,.85); }
+
+/* Mini treble staff */
+#staff-svg { flex: 0 0 auto; opacity: .25; transition: opacity .2s; }
+.staff-line { stroke: var(--muted); stroke-width: 1; opacity: .55; }
+.staff-ledger { stroke: var(--muted); stroke-width: 1.5; }
+#staff-note { fill: var(--accent); }
+#staff-stem { stroke: var(--accent); stroke-width: 2; }
+#staff-acc { fill: var(--accent); font-weight: 900; }
+#staff-clef { fill: var(--muted); font-family: Georgia, "Times New Roman", serif; }
+
+/* Rotate tip (portrait phones only) */
+.rotate-tip {
+  display: none; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; margin-bottom: 10px; border-radius: 12px; font-size: 13px;
+  background: var(--accent-soft); border: 1px solid var(--panel-border);
+}
+@media (max-width: 720px) and (orientation: portrait) {
+  .rotate-tip { display: flex; }
+}
+
+/* Tour card */
+.tour-card {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 75;
+  bottom: calc(240px + env(safe-area-inset-bottom));
+  width: min(500px, 94vw); padding: 16px 18px; border-radius: 16px;
+  background: var(--bg-2); border: 2px solid var(--accent);
+  box-shadow: 0 18px 50px rgba(0,0,0,.5);
+}
+.tour-card strong { font-size: 17px; }
+.tour-card p { margin: 8px 0 12px; color: var(--muted); font-size: 14px; line-height: 1.55; }
+.tour-row { display: flex; align-items: center; gap: 8px; }
+.tour-spacer { flex: 1; }
+
+/* ---- Phone portrait: piano docked at the bottom, always reachable ---- */
+@media (max-width: 720px) {
+  .hero { display: none; }
+  #chip-octave { display: none; }
+  .tip { display: none; }
+  .panel { padding: 12px; margin-bottom: 8px; }
+  .control-row { flex-wrap: nowrap; overflow-x: auto; gap: 12px; padding-bottom: 4px; }
+  .control-group { flex: 0 0 138px; }
+  .control-group.grow { flex: 0 0 230px; min-width: 0; }
+  .icon-btn { min-width: 48px; min-height: 48px; }
+  .keymap-item { min-height: 44px; }
+  input[type="range"] { min-height: 44px; }
+  .check { min-height: 44px; }
+  .key.black.target::before { top: 8px; bottom: auto; }
+  .toast { bottom: calc(288px + env(safe-area-inset-bottom)); max-width: 92vw; }
+  .keyboard-section {
+    position: sticky; bottom: 0; z-index: 30;
+    padding: 10px 8px calc(10px + env(safe-area-inset-bottom));
+    background-color: var(--bg-2);
+  }
+  #panel-learn { display: flex; flex-direction: column; }
+  #panel-learn .learn-tabs { order: 1; }
+  #panel-learn .learn-view { order: 2; }
+  #panel-learn .path-card { order: 3; }
+}
+@media (max-width: 720px) and (orientation: portrait) {
+  #falling-notes { display: none; }
+}
+
+/* ---- Phone landscape (short screens): compact chrome, docked big piano ---- */
+@media (orientation: landscape) and (max-height: 520px) {
+  .app { padding: 8px calc(10px + env(safe-area-inset-right)) 8px calc(10px + env(safe-area-inset-left)); }
+  .hero, .tip { display: none; }
+  .topbar { margin-bottom: 6px; }
+  .brand-icon { font-size: 22px; }
+  .brand-text strong { font-size: 16px; }
+  .brand-text small, #chip-keys, .equalizer { display: none; }
+  .mode-tabs { margin-bottom: 6px; padding: 3px; }
+  .mode-tab, .learn-tab { min-height: 38px; padding: 7px 14px; }
+  .panel { padding: 10px 12px; margin-bottom: 8px; }
+  .btn { min-height: 40px; }
+  .btn.primary { min-height: 44px; }
+  .statusbar { padding: 2px 4px 6px; font-size: 12px; }
+  .target-card { padding: 10px 14px; }
+  .target-card strong { font-size: 22px; }
+  .learn-stage { margin-top: 10px; }
+  .score-box strong { font-size: 18px; }
+  .keyboard { height: clamp(126px, 36dvh, 176px); }
+  #falling-notes { display: none; } /* a 880x140 buffer squashed into ~48px is unreadable; the keys themselves light up */
+  .chord-pad { margin-bottom: 6px; }
+  .chord-pad button { min-height: 36px; font-size: 14px; }
+  .tour-card { width: min(440px, 94vw); padding: 10px 14px; max-height: calc(100dvh - 185px); overflow-y: auto; }
+  .tour-card p { font-size: 12.5px; line-height: 1.35; margin: 4px 0 8px; }
+  .tour-card .btn { min-height: 36px; }
+  .keyboard-section {
+    position: sticky; bottom: 0; z-index: 40;
+    padding: 8px calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left));
+    background-color: var(--bg-2);
+  }
+  .yt-player-wrap { height: 26dvh; width: auto; margin-inline: auto; }
+  .tour-card { bottom: calc(170px + env(safe-area-inset-bottom)); }
+  .toast { bottom: calc(190px + env(safe-area-inset-bottom)); max-width: 92vw; }
+}
+@media (orientation: landscape) and (max-height: 400px) {
+  .quickbar, .statusbar, #falling-notes, .chord-pad { display: none; }
+  .keyboard { height: clamp(130px, 42dvh, 168px); }
+}
+

@@ -1,6 +1,6 @@
 /* PianoLab service worker — offline-ready app shell.
    Bump VERSION whenever app files change. */
-const VERSION = "pianolab-v4";
+const VERSION = "pianolab-v5";
 const CORE = ["./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (e) => {

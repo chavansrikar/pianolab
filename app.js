@@ -140,6 +140,7 @@
       if (typeof saved.showLetters === "boolean") state.showLetters = saved.showLetters;
       if (["beginner", "intermediate", "advanced"].includes(saved.level)) state.level = saved.level;
       if (saved.kbWidth === "zoom" || saved.kbWidth === "fit") state.kbWidth = saved.kbWidth;
+      else if (typeof window !== "undefined" && window.innerWidth && window.innerWidth <= 720) state.kbWidth = "zoom"; // playable keys on phones by default
       if (typeof saved.chordMode === "boolean") state.chordMode = saved.chordMode;
       if (saved.keyMap && typeof saved.keyMap === "object") {
         const clean = {};
@@ -168,6 +169,12 @@
         keyMap: state.keyMap,
       }));
     } catch (_) { /* storage may be unavailable — app still works */ }
+  }
+
+  let saveTimer = null;
+  function debounceSave() {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { saveTimer = null; saveSettings(); }, 300);
   }
 
   function reverseMap() {
@@ -523,6 +530,110 @@
   // Black keys sit exactly on the boundary between two white keys.
   // Boundaries are measured in white-key widths inside an octave (C=0 ... B=6).
   const BLACK_BOUNDARY = { 1: 1, 3: 2, 6: 4, 8: 5, 10: 6 };
+  // Diatonic letter index per pitch class (sharps share their natural letter).
+  const DIATONIC_LETTER = { 0: 0, 1: 0, 2: 1, 3: 1, 4: 2, 5: 3, 6: 3, 7: 4, 8: 4, 9: 5, 10: 5, 11: 6 };
+
+  function staffAttr(el, name, val) {
+    if (!el) return;
+    if (typeof el.setAttribute === "function") el.setAttribute(name, String(val));
+  }
+
+  // Mini treble staff synced to the current target/played note.
+  // Bottom line = E4 (diatonic index 30) at y=74; each diatonic step = 4px.
+  function drawStaff(midi) {
+    const svg = $("staff-svg");
+    if (!svg) return;
+    svg.style.opacity = midi === null ? "0.25" : "1";
+    if (midi === null) return;
+    const pc = ((midi % 12) + 12) % 12;
+    const D = (Math.floor(midi / 12) - 1) * 7 + DIATONIC_LETTER[pc];
+    const y = Math.max(14, Math.min(108, 74 - (D - 30) * 4)); // clamp extreme octave shifts onto the staff
+    const note = $("staff-note"), stem = $("staff-stem"), acc = $("staff-acc");
+    staffAttr(note, "cy", y);
+    staffAttr(note, "transform", "rotate(-20 65 " + y + ")");
+    if (note && note.dataset) note.dataset.y = String(y);
+    const down = y < 58;
+    staffAttr(stem, "x1", down ? 57 : 73);
+    staffAttr(stem, "x2", down ? 57 : 73);
+    staffAttr(stem, "y1", down ? y + 2 : y - 2);
+    staffAttr(stem, "y2", down ? y + 32 : y - 32);
+    if (acc) acc.textContent = isBlack(midi) ? "♯" : "";
+    staffAttr(acc, "y", y + 5);
+    const ledgers = [];
+    if (D < 30) { for (let d = 28; d >= D; d -= 2) ledgers.push(d); }
+    else if (D > 38) { for (let d = 40; d <= D; d += 2) ledgers.push(d); }
+    for (let i = 1; i <= 4; i++) {
+      const el = $("staff-ledger" + i);
+      if (!el) continue;
+      if (i <= ledgers.length) {
+        const ly = 74 - (ledgers[i - 1] - 30) * 4;
+        staffAttr(el, "y1", ly);
+        staffAttr(el, "y2", ly);
+        staffAttr(el, "opacity", "1");
+      } else {
+        staffAttr(el, "opacity", "0");
+      }
+    }
+  }
+
+  /* One-finger chord pads: hold a pad to hear a full triad.
+     These bypass press() on purpose — they must not trigger chordMode
+     extras or advance song-learning state. */
+  const CHORD_PADS = [
+    { name: "C", label: "C · E · G", notes: [60, 64, 67] },
+    { name: "F", label: "F · A · C", notes: [65, 69, 72] },
+    { name: "G", label: "G · B · D", notes: [67, 71, 74] },
+    { name: "Am", label: "A · C · E", notes: [57, 60, 64] },
+    { name: "Dm", label: "D · F · A", notes: [62, 65, 69] },
+    { name: "Em", label: "E · G · B", notes: [64, 67, 71] },
+  ];
+
+  function buildChordPad() {
+    const wrap = $("chord-pad");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    CHORD_PADS.forEach((pad) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = pad.name;
+      if (typeof b.setAttribute === "function") b.setAttribute("aria-label", pad.name + " chord: " + pad.label);
+      const small = document.createElement("small");
+      small.textContent = pad.label;
+      b.appendChild(small);
+      const down = (e) => {
+        if (e) e.preventDefault();
+        audio.init();
+        b.classList.add("on");
+        pad.notes.forEach((n) => {
+          // Don't steal a pitch the player is already holding on the keyboard.
+          if (countMidi(n) === 0) audio.noteOn(n);
+          setKeyActive(n, true); visualizer.impact(n);
+        });
+      };
+      const up = () => {
+        b.classList.remove("on");
+        pad.notes.forEach((n) => {
+          if (countMidi(n) === 0) { audio.noteOff(n); setKeyActive(n, false); }
+        });
+      };
+      b.addEventListener("pointerdown", down);
+      b.addEventListener("pointerup", up);
+      b.addEventListener("pointerleave", up);
+      b.addEventListener("pointercancel", up);
+      b.addEventListener("click", (e) => {
+        if (e && e.detail === 0) { // keyboard activation
+          b.classList.add("on");
+          pad.notes.forEach((n) => {
+            if (countMidi(n) === 0) audio.noteOn(n);
+            setKeyActive(n, true); visualizer.impact(n);
+            setTimeout(() => { if (countMidi(n) === 0) { audio.noteOff(n); setKeyActive(n, false); } }, 900);
+          });
+          setTimeout(() => b.classList.remove("on"), 900);
+        }
+      });
+      wrap.appendChild(b);
+    });
+  }
 
   function buildKeyboard() {
     kb.innerHTML = "";
@@ -547,6 +658,7 @@
         el.className = "key " + (black ? "black" : "white");
         el.dataset.midi = String(n);
         el.title = noteName(n);
+        el.tabIndex = n === 60 ? 0 : -1;
         if (typeof el.setAttribute === "function") {
           el.setAttribute("role", "button");
           el.setAttribute("aria-label", noteName(n));
@@ -577,9 +689,13 @@
     const rev = reverseMap();
     const base = 60 + state.octaveShift * 12;
     for (const [midi, el] of keyEls) {
-      el.querySelector(".note-name").textContent = state.showNames ? shortName(midi) : "";
+      const pc = ((midi % 12) + 12) % 12;
+      el.querySelector(".note-name").textContent = !state.showNames ? "" : pc === 0 ? noteName(midi) : shortName(midi);
       const key = rev[midi - base];
       el.querySelector(".key-letter").textContent = state.showLetters && key ? key.toUpperCase() : "";
+      if (typeof el.setAttribute === "function") {
+        el.setAttribute("aria-label", noteName(midi) + (state.showLetters && key ? ", computer key " + key.toUpperCase() : ""));
+      }
     }
   }
 
@@ -593,6 +709,7 @@
       keyEls.get(state.targetMidi).classList.remove("target");
     }
     state.targetMidi = midi;
+    drawStaff(midi);
     if (midi !== null && midi >= MIN_MIDI && midi <= MAX_MIDI) {
       const el = keyEls.get(midi);
       el.dataset.note = noteName(midi);
@@ -644,12 +761,21 @@
       if (!this.ctx) return;
       if (this.notes.length > 220) this.notes.splice(0, this.notes.length - 220);
       this.notes.push({ midi, hitAt: hitAt === undefined ? audioNow() + this.fallSec : hitAt, dur: duration || 0.3 });
+      this.kick();
     },
 
     impact(midi) {
       this.init();
       if (!this.ctx) return;
       this.impacts.push({ midi, at: audioNow() });
+      this.kick();
+    },
+
+    kick() {
+      if (this.looping) return;
+      this.looping = true;
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => this.loop());
+      else this.loopTimer = setTimeout(() => this.loop(), 16);
     },
 
     loop() {
@@ -706,7 +832,14 @@
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(x, hitY, 6 + t * 46, 0, Math.PI * 2); ctx.stroke();
       }
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => this.loop());
+      // Idle-stop: when nothing is falling or ringing out, stop the loop
+      // entirely (saves battery/CPU). add()/impact() restart it.
+      if (this.notes.length || this.impacts.length) {
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => this.loop());
+        else this.loopTimer = setTimeout(() => this.loop(), 16);
+      } else {
+        this.looping = false;
+      }
     },
   };
 
@@ -744,6 +877,7 @@
       audio.noteOn(midi);
       setKeyActive(midi, true);
       visualizer.impact(midi);
+      tourOnPress(midi);
       updateStatus(midi);
       if (!state.playingBack) {
         recorderNoteOn(midi);
@@ -789,6 +923,7 @@
     if (eq) eq.classList.add("active");
     $("note-readout").textContent = "Note: " + noteName(midi);
     $("freq-readout").textContent = "Hz: " + midiToFreq(midi).toFixed(1);
+    drawStaff(midi);
   }
 
   function resetStatus() {
@@ -941,15 +1076,14 @@
     if (!pointerNotes.has(e.pointerId)) return;
     const src = "ptr:" + e.pointerId;
     const current = pointerNotes.get(e.pointerId);
+    // Hit-test only the final coalesced point: cheaper, and the pitch lands correctly.
     const steps = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [e];
-    for (const step of steps.length ? steps : [e]) {
-      const midi = midiAtPoint(step.clientX, step.clientY);
-      if (midi !== current) {
-        release(src);
-        pointerNotes.set(e.pointerId, midi);
-        if (midi !== null) press(src, midi);
-        break;
-      }
+    const step = steps.length ? steps[steps.length - 1] : e;
+    const midi = midiAtPoint(step.clientX, step.clientY);
+    if (midi !== current) {
+      release(src);
+      pointerNotes.set(e.pointerId, midi);
+      if (midi !== null) press(src, midi);
     }
   });
 
@@ -962,6 +1096,35 @@
   window.addEventListener("pointerup", endPointer);
   window.addEventListener("pointercancel", endPointer);
   kb.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // Keyboard-operable piano keys: roving tabindex, arrows move, Enter/Space play.
+  kb.addEventListener("focusin", (e) => {
+    const el = e.target && e.target.closest ? e.target.closest(".key") : null;
+    if (!el) return;
+    keyEls.forEach((k) => { k.tabIndex = k === el ? 0 : -1; });
+  });
+  kb.addEventListener("keydown", (e) => {
+    const el = e.target && e.target.closest ? e.target.closest(".key") : null;
+    if (!el) return;
+    const midi = Number(el.dataset.midi);
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      const nextEl = keyEls.get(midi + (e.key === "ArrowRight" ? 1 : -1));
+      if (nextEl && nextEl.focus) nextEl.focus();
+      return;
+    }
+    if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
+      e.preventDefault();
+      press("focus", midi);
+    }
+  });
+  kb.addEventListener("keyup", (e) => {
+    const el = e.target && e.target.closest ? e.target.closest(".key") : null;
+    if (el && (e.key === "Enter" || e.key === " ")) release("focus");
+  });
+  kb.addEventListener("focusout", (e) => {
+    if (e.target && e.target.closest && e.target.closest(".key")) release("focus");
+  });
   window.addEventListener("blur", () => { releaseAll(); setSustain(false); });
 
   /* ============================================================
@@ -1032,6 +1195,13 @@
     }
     progressState.lessons[lessonId] = prev;
     if (progressState.currentLessonId === lessonId) progressState.currentLessonId = null;
+    if (lesson.kind === "exam") {
+      // Exam hid the labels to test real skill — put them back afterwards.
+      state.showNames = true;
+      state.showLetters = true;
+      saveSettings();
+      applySettings();
+    }
     saveProgress();
     renderPath();
     // Auto-raise the level after 6 of 7 lessons in the current level.
@@ -1079,6 +1249,12 @@
     setProgress("path-progress-fill", LESSONS.length ? (totalDone / LESSONS.length) * 100 : 0);
     const summary = $("path-summary");
     if (summary) summary.textContent = `${doneInLevel} of ${levelLessons.length} ${pathLevel} lessons done • ${totalDone} of ${LESSONS.length} overall • ${progressState.totalXP} XP`;
+    // Cheap path taken on most applySettings() calls: cheap text updates above,
+    // no DOM rebuild (which would drop focus and waste main-thread time).
+    const renderKey = pathLevel + "|" + totalDone + "|" + (progressState.currentLessonId || "");
+    if (renderPath._key === renderKey && list.children.length) return;
+    renderPath._key = renderKey;
+    const focusedLessonId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.lessonId : null;
     list.innerHTML = "";
     levelLessons.forEach((lesson) => {
       const done = !!(progressState.lessons[lesson.id] && progressState.lessons[lesson.id].completed);
@@ -1099,9 +1275,14 @@
       xp.className = "xp";
       xp.textContent = done ? "Done" : "+" + lesson.xp + " XP";
       btn.append(mark, texts, xp);
+      if (lesson.id === progressState.currentLessonId && typeof btn.setAttribute === "function") btn.setAttribute("aria-current", "true");
       btn.addEventListener("click", () => startLesson(lesson.id));
       list.appendChild(btn);
     });
+    if (focusedLessonId) {
+      const again = [...list.children].find((c) => c.dataset && c.dataset.lessonId === focusedLessonId);
+      if (again && typeof again.focus === "function") { try { again.focus(); } catch (_) {} }
+    }
   }
 
   function startLesson(lessonId) {
@@ -1109,6 +1290,8 @@
     if (!lesson) return;
     progressState.currentLessonId = lessonId;
     pathLevel = lesson.level;
+    setLevel(lesson.level, false); // ensures tools for this level are visible (e.g. recorder)
+    practiceState.streak = 0;
     blurControls();
     audio.init();
     switch (lesson.kind) {
@@ -1244,6 +1427,7 @@
   function newChord() {
     chordState.target = pickChordTarget();
     chordState.pressed.clear();
+    chordState.completing = false;
     chordState.mistakes = 0;
     const target = chordState.target;
     $("chord-target").textContent = target.name;
@@ -1295,7 +1479,9 @@
     }
     chordState.pressed.add(pc);
     echoPlayed("chord", midi, true);
+    if (chordState.completing) return; // already counted this triad; ignore repeats during the 650ms pause
     if (chordState.pressed.size >= 3) {
+      chordState.completing = true;
       chordState.score += chordState.mistakes ? 5 : 10;
       chordState.streak++;
       chordState.done++;
@@ -1456,6 +1642,7 @@
     $("practice-best").textContent = String(practiceState.best);
     clearEcho("practice");
     updateKeyHint("practice", practiceState.midi, !ear);
+    drawStaff(ear ? null : practiceState.midi);
     if (ear) {
       const heard = practiceState.midi;
       setTimeout(() => playHint(heard, 0.7), 180);
@@ -1729,7 +1916,12 @@
       showToast(this.opts.doneToast || "Performance complete!");
       if (this.opts.celebrate !== false) celebrate();
       if (this.opts.mode === "virtual") maybeCompleteCurrent("songs-virtual");
-      else if (this.opts.mode === "playalong") maybeCompleteCurrent("songs-playalong");
+      else if (this.opts.mode === "playalong") {
+        // Listening to the backing track alone doesn't mint the lesson:
+        // the player must have actually played most of the melody.
+        const total = songState.steps.length;
+        if (total && songState.index >= Math.ceil(total * 0.8)) maybeCompleteCurrent("songs-playalong");
+      }
       if (typeof this.opts.onDone === "function") this.opts.onDone();
     },
 
@@ -1970,7 +2162,8 @@
           $("yt-count").textContent = "End of the guide — rewind the video or adjust the offset to match the recording.";
           updateKeyHint("yt", null, false);
           setProgress("yt-progress", 100);
-          if (yt.recordedChart && yt.recordedChart.length) maybeCompleteCurrent("tapchart");
+          if (yt.recordedChart && yt.recordedChart.length >= 4) maybeCompleteCurrent("tapchart");
+          else if ((yt.correctHits || 0) >= 8) maybeCompleteCurrent("watch");
         }
       }
     }
@@ -1987,7 +2180,15 @@
       ytMarkDirty();
       ytStatus("Chart recording… " + yt.recordedChart.length + " notes tapped at the video's timing. These are now the guide.");
     }
-    if (yt.guide) echoPlayed("yt", midi, yt.expectedMidi !== null && midi === yt.expectedMidi, yt.expectedMidi === null ? undefined : yt.expectedMidi);
+    if (yt.guide) {
+      const hit = yt.expectedMidi !== null && midi === yt.expectedMidi;
+      echoPlayed("yt", midi, hit, yt.expectedMidi === null ? undefined : yt.expectedMidi);
+      if (hit && yt.expectedIdx !== yt.lastHitIdx) {
+        yt.lastHitIdx = yt.expectedIdx;
+        yt.correctHits = (yt.correctHits || 0) + 1;
+        if (yt.correctHits >= 8) maybeCompleteCurrent("watch");
+      }
+    }
   }
 
   function ytCreatePlayer(videoId) {
@@ -2029,6 +2230,8 @@
       return;
     }
     yt.videoId = id;
+    yt.correctHits = 0;
+    yt.lastHitIdx = -1;
     ytGuideStop();
     const saved = ytStoreLoad(id);
     yt.offset = saved && Number.isFinite(saved.offset) ? saved.offset : 0;
@@ -2418,14 +2621,25 @@
     toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
   }
 
-  function openOverlay(id) { $(id).classList.remove("hidden"); }
-  function closeOverlay(id) { $(id).classList.add("hidden"); }
+  let lastOpener = null;
+  function openOverlay(id) {
+    lastOpener = document.activeElement || null;
+    $(id).classList.remove("hidden");
+    const closeBtn = $(id === "settings-overlay" ? "settings-close" : "help-close");
+    if (closeBtn && typeof closeBtn.focus === "function") { try { closeBtn.focus(); } catch (_) {} }
+  }
+  function closeOverlay(id) {
+    $(id).classList.add("hidden");
+    if (lastOpener && typeof lastOpener.focus === "function") { try { lastOpener.focus(); } catch (_) {} }
+    lastOpener = null;
+  }
 
   /* ---------------- event wiring ---------------- */
   function wire() {
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("keyup", onKeyUp);
     wireYouTube();
+    wireTour();
 
     // mode tabs
     document.querySelectorAll(".mode-tab").forEach((tab) => {
@@ -2606,14 +2820,14 @@
       audio.setVolume(v);
       $("set-volume").value = e.target.value;
       $("set-volume-val").textContent = e.target.value + "%";
-      saveSettings();
+      debounceSave();
     });
     $("reverb").addEventListener("input", (e) => {
       const v = Number(e.target.value) / 100;
       audio.setReverb(v);
       $("set-reverb").value = e.target.value;
       $("set-reverb-val").textContent = e.target.value + "%";
-      saveSettings();
+      debounceSave();
     });
     $("theme").addEventListener("change", (e) => {
       state.theme = e.target.value;
@@ -2643,19 +2857,19 @@
       audio.setVolume(v);
       $("volume").value = e.target.value;
       $("set-volume-val").textContent = e.target.value + "%";
-      saveSettings();
+      debounceSave();
     });
     $("set-reverb").addEventListener("input", (e) => {
       const v = Number(e.target.value) / 100;
       audio.setReverb(v);
       $("reverb").value = e.target.value;
       $("set-reverb-val").textContent = e.target.value + "%";
-      saveSettings();
+      debounceSave();
     });
     $("set-release").addEventListener("input", (e) => {
       state.releaseMul = Number(e.target.value) / 100;
       $("set-release-val").textContent = e.target.value + "%";
-      saveSettings();
+      debounceSave();
     });
     $("set-theme").addEventListener("change", (e) => {
       state.theme = e.target.value;
@@ -2686,9 +2900,23 @@
       if (e.target === $("help-overlay")) closeOverlay("help-overlay");
     });
 
+    // focus trap for open dialogs (Tab cycles inside)
+    document.addEventListener("keydown", (e) => {
+      if (e.key !== "Tab") return;
+      const ov = !$("settings-overlay").classList.contains("hidden") ? $("settings-overlay")
+        : !$("help-overlay").classList.contains("hidden") ? $("help-overlay") : null;
+      if (!ov || typeof ov.querySelectorAll !== "function") return;
+      const focusables = [...ov.querySelectorAll("button, input, select, a[href], [tabindex]")].filter((el) => !el.disabled && typeof el.focus === "function");
+      if (!focusables.length) return;
+      const first = focusables[0], last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+
     // global escape
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
+      if (tour.active) { finishTour(); return; }
       if (state.remapTarget !== null) {
         state.remapTarget = null;
         $("remap-status").textContent = "Remap cancelled.";
@@ -2701,6 +2929,158 @@
   }
 
   /* ============================================================
+     60-SECOND TOUR (hands-on onboarding for total beginners)
+     ============================================================ */
+  const TOUR_KEY = "pianolab.tour.v1";
+  const tour = { active: false, step: 0, sub: 0, misses: 0, saved: null };
+
+  const TOUR_STEPS = [
+    {
+      title: "🎹 Welcome to PianoLab",
+      text: "No music knowledge needed. In 60 seconds you'll play real notes — tap the piano keys, or use your computer keyboard.",
+      button: "Start ▶",
+    },
+    {
+      title: "This glowing key is C4",
+      text: "Middle C — the C in the centre of the keyboard. Tap it, or press A.",
+      expect: [60],
+    },
+    {
+      title: "Climb C → D → E",
+      text: "You just found middle C. Now follow the glow: C, then D, then E — the first three white keys.",
+      expect: [60, 62, 64],
+    },
+    {
+      title: "Make it ring: sustain",
+      text: "Hold Space (or tap the Sustain button above) and play E again — it keeps ringing like a real piano pedal.",
+      expect: [64],
+      needSustain: true,
+    },
+    {
+      title: "Your Learning Path",
+      text: "Bite-size lessons + XP take you from your very first note to real songs: 🌱 Beginner → 🌿 Intermediate → 🚀 Advanced.",
+      button: "Got it →",
+      action: () => activateModeTab("learn"),
+    },
+    {
+      title: "You're ready! 🎉",
+      text: "Start with “Meet the keys”, then play a real song step-by-step. Two minutes a day beats perfect practice once a month.",
+      button: "Start first lesson 🌱",
+      final: true,
+    },
+  ];
+
+  function tourMarkDone() {
+    try { localStorage.setItem(TOUR_KEY, JSON.stringify({ done: true, at: new Date().toISOString() })); } catch (_) {}
+  }
+
+  function showTourStep() {
+    const step = TOUR_STEPS[tour.step];
+    if (!step) { finishTour(); return; }
+    $("tour-card").classList.remove("hidden");
+    $("tour-title").textContent = step.title;
+    $("tour-text").textContent = step.text;
+    $("tour-step-label").textContent = "Step " + (tour.step + 1) + " of " + TOUR_STEPS.length;
+    const next = $("tour-next");
+    next.textContent = step.button || "Next →";
+    next.classList.toggle("hidden", !!step.expect);
+    $("tour-hear").classList.add("hidden");
+    if (step.expect) setTarget(step.expect[0]);
+    else setTarget(null);
+    if (step.action) step.action();
+  }
+
+  function advanceTour() {
+    tour.step++;
+    tour.sub = 0;
+    tour.misses = 0;
+    if (tour.step >= TOUR_STEPS.length) { finishTour(); return; }
+    showTourStep();
+  }
+
+  function startTour(manual) {
+    if (tour.active) return;
+    tour.saved = {
+      mode: state.mode, octaveShift: state.octaveShift,
+      chordMode: state.chordMode, target: state.targetMidi, sustain: state.sustain,
+    };
+    tour.active = true;
+    tour.step = 0;
+    tour.sub = 0;
+    tour.misses = 0;
+    if (manual) { audio.init(); unlockAudio(); }
+    state.octaveShift = 0;
+    state.chordMode = false;
+    setSustain(false);
+    activateModeTab("free");
+    applySettings();
+    showTourStep();
+  }
+
+  function finishTour() {
+    if (!tour.active) return;
+    tour.active = false;
+    $("tour-card").classList.add("hidden");
+    tourMarkDone();
+    const saved = tour.saved;
+    tour.saved = null;
+    if (saved) {
+      activateModeTab(saved.mode || "free"); // first: Learn entry resets octave
+      state.octaveShift = saved.octaveShift;
+      state.chordMode = saved.chordMode;
+      setTarget(saved.target);
+      setSustain(!!saved.sustain);
+    }
+    applySettings();
+    saveSettings();
+  }
+
+  function tourOnPress(midi) {
+    if (!tour.active) return;
+    const step = TOUR_STEPS[tour.step];
+    if (!step || !step.expect) return;
+    const expected = step.expect[tour.sub];
+    if (midi !== expected) {
+      tour.misses++;
+      const sameLetter = ((midi % 12) + 12) % 12 === ((expected % 12) + 12) % 12;
+      $("tour-text").textContent = sameLetter
+        ? "Right letter, wrong octave — " + noteName(expected) + " sits in the middle. Try again 🙂"
+        : "That was " + noteName(midi) + " — the glowing key is " + noteName(expected) + ". Try again 🙂";
+      if (tour.misses >= 1) $("tour-hear").classList.remove("hidden");
+      return;
+    }
+    if (step.needSustain && !state.sustain) {
+      $("tour-text").textContent = "Now hold Space (or tap Sustain above) and play E again — feel it ring.";
+      return;
+    }
+    tour.sub++;
+    tour.misses = 0;
+    if (tour.sub < step.expect.length) {
+      setTarget(step.expect[tour.sub]);
+      $("tour-text").textContent = step.text;
+      $("tour-hear").classList.add("hidden");
+    } else {
+      advanceTour();
+    }
+  }
+
+  function wireTour() {
+    const on = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+    on("btn-tour", () => startTour(true));
+    on("tour-next", () => {
+      const step = TOUR_STEPS[tour.step];
+      if (step && step.final) { finishTour(); startLesson("b1-keys"); }
+      else advanceTour();
+    });
+    on("tour-skip", () => finishTour());
+    on("tour-hear", () => {
+      const step = TOUR_STEPS[tour.step];
+      if (step && step.expect) playHint(step.expect[tour.sub], 0.7);
+    });
+    on("rotate-close", () => { const tip = $("rotate-tip"); if (tip) tip.classList.add("hidden"); });
+  }
+
+  /* ============================================================
      INIT
      ============================================================ */
   function init() {
@@ -2708,6 +3088,7 @@
     loadProgress();
     loadApiCfg();
     buildKeyboard();
+    buildChordPad();
     wire();
     applySettings();
     resetStatus();
@@ -2720,6 +3101,10 @@
     } catch (_) { /* offline support is a bonus, never a blocker */ }
     practiceState.range = [60, 84];
     $("practice-range").value = "60,84";
+    // First visit only: greet with the 60-second hands-on tour.
+    try {
+      if (!localStorage.getItem(TOUR_KEY)) startTour(false);
+    } catch (_) { /* storage unavailable: no auto-tour */ }
   }
 
   init();
